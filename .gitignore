@@ -11,3 +11,4 @@ build/
 tools/sim/cls/
 tools/sim/out/
 *.idsig
+desktop/build/

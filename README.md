@@ -33,6 +33,21 @@ export ANDROID_HOME=/path/to/android-sdk     # needs platforms;android-34 and bu
 
 **On GitHub:** every push runs the workflow in `.github/workflows/build.yml`. It runs the headless smoke test, builds the APK and uploads it as the **StickRanger-apk** artifact (Actions tab, then a run, then Artifacts).
 
+## Windows desktop version
+
+The same stickmen, on a Windows desktop. They walk along the screen edges and the top of the taskbar, drawn in a see-through, always-on-top window. Clicks pass straight through to your apps everywhere except on a stickman, so you can grab and throw them with the mouse. A tray icon opens the settings (the same options as the phone) and has Spawn, Hide and Quit.
+
+It needs no admin rights: it's a portable folder with its own Java runtime, and it keeps its settings in `%APPDATA%\StickRanger`. "Start when I sign in to Windows" puts a small launcher in your own Startup folder.
+
+**Get it:** Actions tab, then a run, then download **StickRanger-windows**. Unzip it anywhere (Documents is fine) and run `StickRanger\StickRanger.exe`. The exe isn't code-signed, so Windows may show "Windows protected your PC" the first time: click **More info**, then **Run anyway**. Computers locked down to approved apps only may block it outright.
+
+**Build it yourself** (JDK 22 or newer; the overlay calls user32 through `java.lang.foreign`, so no JNA):
+
+```
+desktop/build.sh            # -> desktop/build/StickRanger.jar
+desktop/build.sh package    # -> desktop/build/app/StickRanger/ (portable, with its own runtime)
+```
+
 ## Headless simulator
 
 `World`, `Stick`, `StickBody` and `Bend` use no Android classes, so the game runs on a desktop JVM:
@@ -53,3 +68,6 @@ tools/sim/run.sh smoke           # the CI physics check
 | `src/.../Sand.java` | Falling-sand grid and free grains used by earthbending. |
 | `src/.../StickService.java` | The overlay: a full-screen pass-through pixel layer, one touch target per stickman, and the accelerometer. |
 | `src/.../MainActivity.java` | The settings screen. |
+| `desktop/src/.../Desktop.java` | The Windows overlay: see-through window, click-through outside the stickmen, tray icon, settings file. |
+| `desktop/src/.../DesktopSettings.java` | The Windows settings window. |
+| `desktop/src/.../Win32.java` | The few user32 calls (window styles), made through Java's foreign function API. |
