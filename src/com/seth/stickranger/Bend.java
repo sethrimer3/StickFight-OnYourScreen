@@ -93,10 +93,11 @@ final class Bend {
         if (ref == null) return w.patrol(s);
         float[] t = targetOf(ref);
         w.faceToward(s, t[0], t[1]);
-        if (ref == foe && canLeap && foeDist > 50 && foeDist < 260 && rnd.nextFloat() < 0.02f) {
+        if (ref == foe && canLeap && foeDist > 50 && foeDist < World.LEAP_RANGE && rnd.nextFloat() < 0.02f) {
             w.leapAt(s, foe);
             return false;
         }
+        if (ref == foe && canLeap && w.acrobatics(s, foe, foeDist, 0.5f)) return false;   // footwork up close
         if (tryStart(s, ref, t)) return false;
         // nothing ready: drift toward a comfortable range along the edge
         float pref = s.cls == FIRE ? 38 : s.cls == EARTH ? 55 : s.cls == TECH ? 75 : 65;

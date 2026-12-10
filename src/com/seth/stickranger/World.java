@@ -364,7 +364,7 @@ final class World {
                 walk = true;                                   // hurt: break off and run (to a healer if there is one)
                 s.running = true;
                 if (s.cls == Stick.CLASS_NONE && s.rangedTick < 0) s.usingRanged = false;
-                if (canLeap && foeDist < 30 && rnd.nextFloat() < 0.04f * s.agility) leapAway(s, foe);
+                if (canLeap && foeDist < 30 && rnd.nextFloat() < 0.04f * s.agility) jumpBack(s, foe, true);
             } else if (s.act == Stick.ACT_CELEBRATE || s.act == Stick.ACT_SIT || s.act == Stick.ACT_STRETCH
                     || s.act == Stick.ACT_WAVE || s.act == Stick.ACT_LOOK) {
                 walk = false;                                  // busy being a person
@@ -383,10 +383,12 @@ final class World {
                 s.usingRanged = false;
                 walk = false;
                 faceToward(s, foe.waistX(), foe.waistY());
-                if (s.swingCd <= 0) startSwing(s, foe.waistX(), foe.waistY());
-                // badly hurt and toe to toe: sometimes leap clear
-                if (canLeap && s.hp < Stick.MAX_HP * 0.35f && rnd.nextFloat() < 0.03f) leapAway(s, foe);
-            } else if (canLeap && foe != null && foeDist > 40 && foeDist < 260
+                // toe to toe: now and then flip over him, hop back, or jump clear; otherwise swing
+                if (!(canLeap && acrobatics(s, foe, foeDist, 1f)) && s.swingCd <= 0)
+                    startSwing(s, foe.waistX(), foe.waistY());
+            } else if (canLeap && foe != null && foeDist < 40 && acrobatics(s, foe, foeDist, 0.6f)) {
+                walk = false;                                  // closing in: vault over him or jump in
+            } else if (canLeap && foe != null && foeDist > 40 && foeDist < LEAP_RANGE
                     && rnd.nextFloat() < 0.03f * s.agility * (0.5f + s.aggro)) {
                 leapAt(s, foe);                                // ninja leap at him
                 walk = false;
@@ -833,7 +835,7 @@ final class World {
         float fx = s.waistX(), fy = s.waistY();
         float ddx = tx - fx, ddy = ty - fy;
         float dist = (float) Math.hypot(ddx, ddy);
-        float t = forceTicks > 0 ? forceTicks : Math.max(14, Math.min(45, dist / 4.2f));
+        float t = forceTicks > 0 ? forceTicks : Math.max(12, Math.min(30, dist / 4.2f));
         float gx = D[s.edge][0] * LEAP_G, gy = D[s.edge][1] * LEAP_G;
         float vx = ddx / t - 0.5f * gx * t, vy = ddy / t - 0.5f * gy * t;
         // front flip toward where he's going (around the surface's own sense of forward)
@@ -875,20 +877,84 @@ final class World {
         s.leapCd = 60 + rnd.nextInt(60);
     }
 
-    /** Hurt and cornered: vault to some other wall. */
-    void leapAway(Stick s, Stick foe) {
-        int e = (s.edge + 1 + rnd.nextInt(3)) % 4;
-        float len = (e == BOTTOM || e == TOP) ? maxX - minC : maxY - minC;
-        float a = 10 + rnd.nextFloat() * (len - 20);
-        float fx, fy;
-        switch (e) {
-            case BOTTOM: fx = minC + a; fy = maxY; break;
-            case TOP: fx = maxX - a; fy = minC; break;
-            case RIGHT: fx = maxX; fy = maxY - a; break;
-            default: fx = minC; fy = minC + a;
-        }
-        startLeap(s, fx - D[e][0] * 6, fy - D[e][1] * 6, e, -1, 0);
-        s.leapCd = 80 + rnd.nextInt(60);
+    static final float LEAP_RANGE = 130;        // farthest he'll leap at a foe from
+
+    /**
+     * Close-quarters footwork against a foe on his own surface. Picks one of a
+     * few jumps (flip over him, vault over him, quick hop back, big flip back
+     * to make space) and returns true if he jumped. `eager` scales how often.
+     */
+    boolean acrobatics(Stick s, Stick foe, float foeDist, float eager) {
+        if (foe == null || !foe.attached || foe.edge != s.edge || s.leaping) return false;
+        float side = (foe.waistX() - s.waistX()) * T[s.edge][0] + (foe.waistY() - s.waistY()) * T[s.edge][1];
+        float gap = Math.abs(side);
+        if (gap > 36) return false;
+        if (rnd.nextFloat() > 0.06f * eager * s.agility) return false;
+        float toward = side >= 0 ? 1 : -1;
+        boolean hurt = s.hp < Stick.MAX_HP * 0.4f;
+        float roll = rnd.nextFloat();
+        // room behind him, and past the foe
+        float behind = roomAlong(s, -toward), past = roomAlong(s, toward) - gap;
+        if (hurt) roll = 0.55f + roll * 0.45f;              // hurt: mostly the backing-off moves
+        if (roll < 0.30f && past > 14) {
+            // front flip over his head, slashing on the way past, landing behind him
+            jumpAlong(s, toward * (gap + 11), 24, 1);
+            s.dir = (int) -toward;
+        } else if (roll < 0.45f && past > 14) {
+            // tucked vault over him, no spin
+            jumpAlong(s, toward * (gap + 10), 22, 0);
+            s.dir = (int) -toward;
+        } else if (roll < 0.55f && gap > 14) {
+            // short, low lunge in at him
+            jumpAlong(s, toward * (gap - 7), 6, 0);
+        } else if (roll < 0.80f && behind > 10) {
+            // quick hop back out of reach
+            jumpAlong(s, -toward * Math.min(behind - 2, 9 + rnd.nextFloat() * 4), 5, 0);
+            s.dir = (int) toward;
+        } else if (behind > 18) {
+            jumpBack(s, foe, false);                          // big flip or jump back to make space
+        } else if (past > 14) {
+            jumpAlong(s, toward * (gap + 11), 24, 1);           // cornered: go over him instead
+            s.dir = (int) -toward;
+        } else return false;
+        s.leapCd = 40 + rnd.nextInt(50);
+        return true;
+    }
+
+    /** A big backflip (or plain jump) away from him along the surface, to make space. */
+    void jumpBack(Stick s, Stick foe, boolean fleeing) {
+        float side = foe == null ? -s.dir
+                : (foe.waistX() - s.waistX()) * T[s.edge][0] + (foe.waistY() - s.waistY()) * T[s.edge][1];
+        float away = side >= 0 ? -1 : 1;
+        float room = roomAlong(s, away);
+        if (room < 12) { if (foe != null && fleeing) acrobatics(s, foe, 0, 40); return; }
+        float dist = Math.min(room - 3, (fleeing ? 32 : 22) + rnd.nextFloat() * 10);
+        boolean flip = rnd.nextFloat() < 0.6f;
+        jumpAlong(s, away * dist, flip ? 14 : 11, flip ? -1 : 0);
+        s.dir = (int) -away;
+        s.leapCd = 60 + rnd.nextInt(50);
+    }
+
+    /** How far he can go along his surface in direction `sgn` before the corner. */
+    float roomAlong(Stick s, float sgn) {
+        float fx = s.body.feetX(), fy = s.body.feetY();
+        float tx = T[s.edge][0] * sgn, ty = T[s.edge][1] * sgn;
+        if (tx > 0.5f) return maxX - fx;
+        if (tx < -0.5f) return fx - minC;
+        if (ty > 0.5f) return maxY - fy;
+        return fy - minC;
+    }
+
+    /**
+     * A jump along his own surface: lands `shift` pixels along it (sign = direction)
+     * after an arc peaking about `height` pixels up, with `flips` turns.
+     */
+    void jumpAlong(Stick s, float shift, float height, float flips) {
+        float fx = s.body.feetX() + T[s.edge][0] * shift, fy = s.body.feetY() + T[s.edge][1] * shift;
+        fx = clampF(fx, minC + 3, maxX - 3);
+        fy = clampF(fy, minC + 3, maxY - 3);
+        int t = Math.max(8, Math.round((float) Math.sqrt(8 * height / LEAP_G)));   // apex = g t^2 / 8
+        startLeap(s, fx - D[s.edge][0] * 6, fy - D[s.edge][1] * 6, s.edge, flips, t);
     }
 
     void land(Stick s) {
@@ -988,17 +1054,16 @@ final class World {
             s.dodgeCd = 35;
             if (rnd.nextFloat() > PARRY_DODGE_CHANCE) return;
             float side = (wx - o.waistX()) * T[s.edge][0] + (wy - o.waistY()) * T[s.edge][1];
-            hop(s, (side >= 0 ? 1 : -1) * 14, -1);                       // backflip clear
+            float away = side >= 0 ? 1 : -1;
+            if (rnd.nextBoolean()) jumpAlong(s, away * 10, 5, 0);      // quick hop back
+            else hop(s, away * 14, -1);                                // backflip clear
             return;
         }
     }
 
     /** A short hop along his surface: `shift` pixels sideways, a flip (or backflip) on the way. */
     void hop(Stick s, float shift, float flips) {
-        float fx = s.body.feetX() + T[s.edge][0] * shift, fy = s.body.feetY() + T[s.edge][1] * shift;
-        fx = clampF(fx, minC + 3, maxX - 3);
-        fy = clampF(fy, minC + 3, maxY - 3);
-        startLeap(s, fx - D[s.edge][0] * 6, fy - D[s.edge][1] * 6, s.edge, flips, 20);
+        jumpAlong(s, shift, 8, flips);
     }
 
     void recordGhost(Stick s) {
@@ -1435,7 +1500,7 @@ final class World {
             // the pieces lift and fly back into his standing pose
             float t = Math.min(1f, (rt - Stick.RAYS_LEAD) / (float) Stick.GATHER_TICKS);
             float e = ease(t);
-            float lift = (float) Math.sin(Math.PI * t) * 12;
+            float lift = (float) Math.sin(Math.PI * t) * 5;
             float upX = -D[s.rayEdge][0], upY = -D[s.rayEdge][1];
             for (int i = 0; i < Stick.PIECES; i++) {
                 int ja = StickBody.BONES[i][0], jb = StickBody.BONES[i][1];
@@ -1469,7 +1534,7 @@ final class World {
             collidePoint(s.ax, s.ay, s.apx, s.apy, i);
             collidePoint(s.bx, s.by, s.bpx, s.bpy, i);
         }
-        if (rt >= 0 && rnd.nextInt(2) == 0) raySparkle(s);
+        if (rt >= 0 && rnd.nextInt(3) == 0) raySparkle(s);
     }
 
     void collidePoint(float[] x, float[] y, float[] px, float[] py, int i) {
@@ -1505,12 +1570,14 @@ final class World {
         float upX = -D[s.rayEdge][0], upY = -D[s.rayEdge][1];
         float px = -upY, py = upX;
         Particle p = new Particle();
-        float along = 15 + rnd.nextFloat() * 70, side = (rnd.nextFloat() - 0.5f) * along * 0.5f;
+        float along = 4 + rnd.nextFloat() * (RAY_LEN - 6);              // height above the spot
+        float half = RAY_TOP_HALF + (RAY_BOTTOM_HALF - RAY_TOP_HALF) * (1 - along / RAY_LEN);
+        float side = (rnd.nextFloat() * 2 - 1) * half * 0.8f;
         p.x = s.rayX + upX * along + px * side;
         p.y = s.rayY + upY * along + py * side;
-        p.vx = -upX * 0.9f; p.vy = -upY * 0.9f;
+        p.vx = -upX * 0.35f; p.vy = -upY * 0.35f;                       // drifting down with the light
         p.color = rnd.nextInt(3) == 0 ? 0xFFFFFFFF : RAY;
-        p.life = 30 + rnd.nextInt(20);
+        p.life = 14 + rnd.nextInt(12);
         parts.add(p);
     }
 
@@ -2251,43 +2318,52 @@ final class World {
         }
     }
 
-    /** God rays pouring down onto the spot where a fallen stickman is coming back. */
+    // god rays: a short, soft cone of light shining down onto the spot from above
+    static final float RAY_LEN = 30;            // height of the light above the spot (a stickman is ~17)
+    static final float RAY_TOP_HALF = 3, RAY_BOTTOM_HALF = 11;
+    static final int RAY_ALPHA = 85;
+
+    /** God rays shining down from above onto the spot where a fallen stickman is coming back. */
     void drawRays(Stick s) {
         float strength;
         if (s.dead && s.rayStart >= 0) {
             int rt = s.deadTimer - s.rayStart;
-            strength = Math.min(1f, rt / 25f);
+            strength = Math.min(1f, rt / 20f);
         } else if (!s.dead && s.raysAfter > 0) {
             strength = s.raysAfter / (float) Stick.RAYS_AFTER;
         } else return;
         float upX = -D[s.rayEdge][0], upY = -D[s.rayEdge][1];
         float px = -upY, py = upX;
-        float len = (s.rayEdge == BOTTOM || s.rayEdge == TOP) ? gh * 0.6f : gw * 0.8f;
-        float[] spread = {-0.30f, -0.15f, 0f, 0.14f, 0.28f};
-        for (int k = 0; k < spread.length; k++) {
-            float sway = (float) Math.sin(clock * 0.03f + k * 1.3f) * 0.04f;
-            float ang = spread[k] + sway;
-            float c = (float) Math.cos(ang), sn = (float) Math.sin(ang);
-            float dirX = upX * c + px * sn, dirY = upY * c + py * sn;
-            float flick = 0.65f + 0.35f * (float) Math.sin(clock * 0.17f + k * 2.1f);
-            int a0 = Math.round(150 * strength * flick);
-            int width = k == 2 ? 2 : 1;
-            for (int w = -width; w <= width; w++) {
-                float o = w + (k - 2) * 0.5f;
-                int aw = Math.round(a0 * (1 - Math.abs(w) / (width + 1f)));
-                // beams widen as they go up: start near the spot, end spread out
-                beam(s.rayX + px * o * 0.3f, s.rayY + py * o * 0.3f,
-                        s.rayX + dirX * len + px * o * 2.5f, s.rayY + dirY * len + py * o * 2.5f, RAY, aw);
+        int r = Math.round(RAY_LEN + RAY_BOTTOM_HALF) + 1;
+        int cx = Math.round(s.rayX), cy = Math.round(s.rayY);
+        for (int y = cy - r; y <= cy + r; y++) {
+            for (int x = cx - r; x <= cx + r; x++) {
+                float rx = x - s.rayX, ry = y - s.rayY;
+                float h = rx * upX + ry * upY;                 // height above the spot
+                if (h < -1 || h > RAY_LEN) continue;
+                float u = Math.max(0, h) / RAY_LEN;              // 0 at the spot, 1 at the light's top
+                float side = rx * px + ry * py;
+                float half = RAY_TOP_HALF + (RAY_BOTTOM_HALF - RAY_TOP_HALF) * (1 - u);
+                float q = Math.abs(side) / half;
+                if (q >= 1) continue;
+                // soft everywhere: fades in from nothing at the top, out at the sides,
+                // and eases off just above the ground; faint shafts drift through it
+                float vert = (1 - u) * (1 - u) * (float) Math.min(1, u * 6 + 0.35f);
+                float lat = (1 - q * q);
+                lat *= lat;
+                float shafts = 0.7f + 0.3f * (float) Math.sin(side * 1.1f / (0.4f + 0.6f * (1 - u)) + clock * 0.05f);
+                int a = Math.round(RAY_ALPHA * strength * vert * lat * shafts);
+                if (a > 0) blend(x, y, (a << 24) | (RAY & 0xFFFFFF));
             }
         }
-        // glow pooled on the ground where he'll stand
-        int ga = Math.round(120 * strength);
-        for (int y = -5; y <= 5; y++)
-            for (int x = -9; x <= 9; x++) {
-                float d = (float) Math.hypot(x / 9f, y / 5f);
+        // soft glow pooled on the ground where he'll stand
+        int ga = Math.round(60 * strength);
+        for (int y = -4; y <= 4; y++)
+            for (int x = -10; x <= 10; x++) {
+                float d = (float) Math.hypot(x / 10f, y / 4f);
                 if (d > 1) continue;
-                int a = Math.round(ga * (1 - d));
-                blend(Math.round(s.rayX + x), Math.round(s.rayY + y), (a << 24) | (RAY & 0xFFFFFF));
+                int a = Math.round(ga * (1 - d) * (1 - d));
+                if (a > 0) blend(Math.round(s.rayX + x), Math.round(s.rayY + y), (a << 24) | (RAY & 0xFFFFFF));
             }
     }
 

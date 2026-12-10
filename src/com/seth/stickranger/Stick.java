@@ -15,7 +15,7 @@ final class Stick {
     static final int MAX_HP = 20;
     static final int BAR_TICKS = 160;        // health bar shows for ~3 s after a hit
     static final int RAYS_LEAD = 30;         // god rays shine this long before the pieces lift
-    static final int GATHER_TICKS = 70;      // pieces flying back together
+    static final int GATHER_TICKS = 14;      // pieces snapping back together
     static final int RAYS_AFTER = 45;        // rays fade out after he stands up
 
     final StickBody body = new StickBody();
