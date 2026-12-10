@@ -371,7 +371,9 @@ final class Sand {
                     float vu = vx * ux + vy * uy;
                     float nvx = vx - (vu < 0 ? vu * ux : 0), nvy = vy - (vu < 0 ? vu * uy : 0);
                     b.x[j] = nx; b.y[j] = ny;
-                    b.px[j] = b.x[j] - nvx * 0.85f; b.py[j] = b.y[j] - nvy * 0.85f;
+                    // grip like the bare ground: sand underfoot mustn't turn into ice
+                    float f = StickBody.TANGENT_FRICTION;
+                    b.px[j] = b.x[j] - nvx * f; b.py[j] = b.y[j] - nvy * f;
                     out = true;
                 }
             }

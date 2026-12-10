@@ -476,8 +476,7 @@ final class World {
         if (s.leaping) {
             gx = s.leapGX; gy = s.leapGY;
             if (s.leapT < s.leapDur * 0.7f) tuck(s, 0.12f);
-            if (s.cls == Stick.CLASS_FIRE) bend.leapJets(s);             // fire from the feet
-            if (s.cls == Stick.CLASS_TECH) bend.bootJets(s, 0.3f);         // jet boots   // knees up through the flip, legs out to land
+            if (s.cls != Stick.CLASS_NONE) bend.leapTrail(s);              // their element carries them   // knees up through the flip, legs out to land
         } else if (s.rollT > 0) {
             gx = dx * 0.15f; gy = dy * 0.15f;
             driveRoll(s);
@@ -847,6 +846,7 @@ final class World {
             b.px[i] = b.x[i] - vix;
             b.py[i] = b.y[i] - viy;
         }
+        if (s.cls != Stick.CLASS_NONE) bend.leapLaunch(s, vx, vy);   // benders spring off with their element
         b.damping = 1f;
         b.airborne = StickBody.AIRBORNE_GRACE;
         s.leaping = true;

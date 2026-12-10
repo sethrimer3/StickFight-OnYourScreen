@@ -459,6 +459,123 @@ final class Bend {
         for (int foot = StickBody.FOOT_L; foot <= StickBody.FOOT_R; foot++) {
             if (rnd.nextFloat() < 0.6f) firePuff(s, b.x[foot], b.y[foot], -vx * 0.35f, -vy * 0.35f, 12);
         }
+        // smaller flames streaming off the hands, early in the jump while he's still rising
+        if (s.leapT < s.leapDur * 0.6f) {
+            for (int hand = StickBody.HAND_L; hand <= StickBody.HAND_R; hand++) {
+                if (rnd.nextFloat() < 0.35f) firePuff(s, b.x[hand], b.y[hand], -vx * 0.3f, -vy * 0.3f, 7);
+            }
+        }
+    }
+
+    // ============================================================ element jumps
+    /**
+     * A bender's takeoff: the element under his feet throws him into the air.
+     * (vx, vy) is his launch velocity; the surface is still s.edge.
+     */
+    void leapLaunch(Stick s, float vx, float vy) {
+        StickBody b = s.body;
+        float dx = World.D[s.edge][0], dy = World.D[s.edge][1];       // into the surface
+        float tx = World.T[s.edge][0], ty = World.T[s.edge][1];
+        float fx = b.feetX(), fy = b.feetY();
+        switch (s.cls) {
+            case EARTH: {
+                // the ground bucks up under him: a spray of grains bursting out of the surface
+                for (int k = 0; k < 28; k++) {
+                    if (w.sand.free.size() >= Sand.MAX_FREE) break;
+                    Sand.Grain g = new Sand.Grain();
+                    float side = (rnd.nextFloat() * 2 - 1);
+                    g.x = fx + tx * side * 4 - dx;
+                    g.y = fy + ty * side * 4 - dy;
+                    float up = 1.4f + rnd.nextFloat() * 2.0f, out = side * (0.8f + rnd.nextFloat() * 1.0f);
+                    g.vx = -dx * up + tx * out + vx * 0.15f;
+                    g.vy = -dy * up + ty * out + vy * 0.15f;
+                    g.home = (byte) s.edge;
+                    g.tone = (byte) (rnd.nextInt(3) | (rnd.nextInt(3) == 0 ? Sand.ROCKY : 0));
+                    g.sink = true;                                  // most of it settles back into the ground
+                    w.sand.free.add(g);
+                }
+                w.sand.knock(Math.round(fx), Math.round(fy), 1, -dx * 1.5f, -dy * 1.5f, 0.8f, World.NO_TEAM);
+                w.dust(s, 6);
+                break;
+            }
+            case WATER: {
+                // a geyser: water bursts from the surface under his feet and lifts him
+                for (int k = 0; k < 30; k++) {
+                    World.Particle p = new World.Particle();
+                    float side = (rnd.nextFloat() * 2 - 1);
+                    p.x = fx + tx * side * 3 - dx;
+                    p.y = fy + ty * side * 3 - dy;
+                    float up = 0.6f + rnd.nextFloat() * 2.0f, out = side * (0.3f + rnd.nextFloat() * 0.9f);
+                    p.vx = -dx * up + tx * out + vx * 0.3f;
+                    p.vy = -dy * up + ty * out + vy * 0.3f;
+                    p.gx = dx * 0.12f; p.gy = dy * 0.12f;
+                    int c = rnd.nextInt(4);
+                    p.color = c == 0 ? W_FOAM : c == 1 ? W_LIGHT : W_MID;
+                    p.life = 18 + rnd.nextInt(14);
+                    w.parts.add(p);
+                }
+                break;
+            }
+            case FIRE: {
+                // a blast of flame down out of his feet kicks him up
+                for (int k = 0; k < 10; k++) {
+                    float side = (rnd.nextFloat() * 2 - 1);
+                    firePuff(s, fx + tx * side * 2, fy + ty * side * 2,
+                            dx * 0.4f + tx * side * 1.2f, dy * 0.4f + ty * side * 1.2f, 14);
+                }
+                break;
+            }
+            case TECH: {
+                bootJets(s, 1f);                                     // a hard kick from the jet boots
+                bootJets(s, 1f);
+                break;
+            }
+        }
+    }
+
+    /** While a bender is in the air: his element keeps streaming off him. */
+    void leapTrail(Stick s) {
+        StickBody b = s.body;
+        float rising = s.leapT < s.leapDur * 0.5f ? 1 : 0.35f;
+        switch (s.cls) {
+            case EARTH: {
+                // the column of earth he rode up crumbles away under his feet
+                if (s.leapT < 6 && w.sand.free.size() < Sand.MAX_FREE) {
+                    for (int foot = StickBody.FOOT_L; foot <= StickBody.FOOT_R; foot++) {
+                        Sand.Grain g = new Sand.Grain();
+                        g.x = b.x[foot]; g.y = b.y[foot];
+                        g.vx = (rnd.nextFloat() - 0.5f) * 0.6f;
+                        g.vy = (rnd.nextFloat() - 0.5f) * 0.6f;
+                        g.home = (byte) (s.leapEdge >= 0 ? s.leapEdge : s.edge);
+                        g.tone = (byte) rnd.nextInt(3);
+                        g.sink = true;
+                        w.sand.free.add(g);
+                    }
+                }
+                break;
+            }
+            case WATER: {
+                // droplets trail off his feet, more while he's still rising on the spout
+                for (int foot = StickBody.FOOT_L; foot <= StickBody.FOOT_R; foot++) {
+                    if (rnd.nextFloat() > 0.7f * rising) continue;
+                    World.Particle p = new World.Particle();
+                    p.x = b.x[foot]; p.y = b.y[foot];
+                    p.vx = (b.px[foot] - b.x[foot]) * 0.3f + (rnd.nextFloat() - 0.5f) * 0.4f;
+                    p.vy = (b.py[foot] - b.y[foot]) * 0.3f + (rnd.nextFloat() - 0.5f) * 0.4f;
+                    p.gx = s.leapGX * 0.7f; p.gy = s.leapGY * 0.7f;
+                    p.color = rnd.nextBoolean() ? W_LIGHT : W_MID;
+                    p.life = 10 + rnd.nextInt(8);
+                    w.parts.add(p);
+                }
+                break;
+            }
+            case FIRE:
+                leapJets(s);
+                break;
+            case TECH:
+                bootJets(s, 0.3f);
+                break;
+        }
     }
 
     // ============================================================ tech
@@ -1257,6 +1374,7 @@ final class Bend {
                     float lift = rising ? b.maxH / b.growT * (b.attack ? 1.9f : 1.2f) : 0;
                     vv = Math.max(vv, lift);
                     m.x[i] = b.bx + tx * u + upX * nv; m.y[i] = b.by + ty * u + upY * nv;
+                    if (!rising) vu *= StickBody.TANGENT_FRICTION;              // grip on top, like the ground
                     m.px[i] = m.x[i] - tx * vu - upX * vv; m.py[i] = m.y[i] - ty * vu - upY * vv;
                     if (!rising) { m.contactAny++; m.contacts[b.edge]++; m.airborne = 0; }
                     if (rising && b.attack && b.team != s.team) launched = true;
