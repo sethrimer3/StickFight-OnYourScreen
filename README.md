@@ -35,7 +35,7 @@ export ANDROID_HOME=/path/to/android-sdk     # needs platforms;android-34 and bu
 
 ## Windows desktop version
 
-The same stickmen, on a Windows desktop. They walk along the screen edges and the top of the taskbar, drawn in a see-through, always-on-top window. Clicks pass straight through to your apps everywhere except on a stickman, so you can grab and throw them with the mouse. A tray icon opens the settings (the same options as the phone) and has Spawn, Hide and Quit.
+The same stickmen, on a Windows desktop. They walk along the screen edges and the top of the taskbar, drawn in a see-through, always-on-top window. Clicks pass straight through to your apps everywhere except on a stickman, so you can grab and throw them with the mouse. A tray icon opens the settings (the same options as the phone) and has Spawn, Hide and Quit. With more than one monitor, pick the one they walk on under **Where they live → Screen** in the settings, or from the tray's **Desktop screen** menu. Screens are numbered left to right; if the chosen one is unplugged they move to the main screen until it's back.
 
 Or put them **in a window** instead: an ordinary window with a black background that you can move and resize. The stickmen fight along its edges, and the arena follows the window's size live, down to a tiny 96 × 72 pixels. Pick it under **Where they live** in the settings, from the tray menu, or start with `StickRanger.exe --window`. Right-click inside the window for a menu; closing it quits.
 

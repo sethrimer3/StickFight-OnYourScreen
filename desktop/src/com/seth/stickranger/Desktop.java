@@ -56,6 +56,7 @@ public final class Desktop {
     static final String KEY_COUNT = "count", KEY_SPAWN = "spawnMult", KEY_RESPAWN = "respawnIdx",
             KEY_TEAM = "team", KEY_PVP = "pvpPct", KEY_MELEE = "melee", KEY_RANGED = "ranged",
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
+            KEY_SCREEN = "screen",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
     static final int MIN_W = 32, MIN_H = 24;          // smallest window world, in game pixels (a stickman is ~17 tall)
@@ -82,6 +83,8 @@ public final class Desktop {
     private boolean shown = true, passThrough = false;
     private TrayIcon trayIcon;
     private MenuItem hideItem, modeItem;
+    private java.awt.Menu screenMenu;
+    private String screenSig = "";
     private DesktopSettings settings;
 
     // mouse: one drag at a time
@@ -232,6 +235,98 @@ public final class Desktop {
         return false;
     }
 
+    // ---------- which screen the overlay uses ----------
+    /** One monitor: its usable area (minus the taskbar) and a name for menus. */
+    static final class ScreenInfo {
+        final String id, label;
+        final Rectangle usable;
+        final boolean main;
+
+        ScreenInfo(String id, String label, Rectangle usable, boolean main) {
+            this.id = id;
+            this.label = label;
+            this.usable = usable;
+            this.main = main;
+        }
+    }
+
+    /** All monitors, numbered left to right (then top to bottom). */
+    static java.util.List<ScreenInfo> screens() {
+        GraphicsEnvironment ge = GraphicsEnvironment.getLocalGraphicsEnvironment();
+        GraphicsDevice def = ge.getDefaultScreenDevice();
+        java.util.List<GraphicsDevice> devs = new java.util.ArrayList<>(java.util.Arrays.asList(ge.getScreenDevices()));
+        devs.sort((a, b) -> {
+            Rectangle ra = a.getDefaultConfiguration().getBounds(), rb = b.getDefaultConfiguration().getBounds();
+            return ra.x != rb.x ? Integer.compare(ra.x, rb.x) : Integer.compare(ra.y, rb.y);
+        });
+        java.util.List<ScreenInfo> out = new java.util.ArrayList<>();
+        for (int i = 0; i < devs.size(); i++) {
+            GraphicsDevice g = devs.get(i);
+            java.awt.GraphicsConfiguration c = g.getDefaultConfiguration();
+            Rectangle b = c.getBounds();
+            java.awt.Insets in = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(c);
+            Rectangle u = new Rectangle(b.x + in.left, b.y + in.top,
+                    b.width - in.left - in.right, b.height - in.top - in.bottom);
+            double sc = c.getDefaultTransform().getScaleX();   // Windows display scaling: show real pixels
+            boolean main = g == def;
+            String label = "Screen " + (i + 1) + ": " + Math.round(b.width * sc) + " × " + Math.round(b.height * sc)
+                    + (main ? " (main)" : "");
+            out.add(new ScreenInfo(g.getIDstring(), label, u, main));
+        }
+        return out;
+    }
+
+    /** The screen picked in settings, or the main one if it's gone or none was picked. */
+    ScreenInfo chosenScreen() {
+        java.util.List<ScreenInfo> all = screens();
+        String want = prefs.getStr(KEY_SCREEN, "");
+        ScreenInfo main = all.isEmpty() ? null : all.get(0);
+        for (ScreenInfo si : all) {
+            if (si.id.equals(want)) return si;
+            if (si.main) main = si;
+        }
+        if (main == null) {
+            Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            return new ScreenInfo("", "Screen 1", r, true);
+        }
+        return main;
+    }
+
+    void setScreen(String id) {
+        if (id.equals(chosenScreen().id) && id.equals(prefs.getStr(KEY_SCREEN, ""))) return;
+        prefs.putStr(KEY_SCREEN, id);
+        if (!windowed) {
+            if (dragIdx >= 0 && dragIdx < world.men.size()) world.release(world.men.get(dragIdx));
+            dragIdx = -1;
+            updateSize(false);
+        }
+        refreshScreenMenus();
+    }
+
+    /** Rebuilds the screen lists when monitors change. */
+    private void checkScreens() {
+        StringBuilder b = new StringBuilder();
+        for (ScreenInfo si : screens()) b.append(si.id).append(si.usable).append(si.label).append(';');
+        String sig = b.toString();
+        if (sig.equals(screenSig)) return;
+        screenSig = sig;
+        refreshScreenMenus();
+    }
+
+    private void refreshScreenMenus() {
+        if (screenMenu != null) {
+            screenMenu.removeAll();
+            String cur = chosenScreen().id;
+            for (ScreenInfo si : screens()) {
+                java.awt.CheckboxMenuItem it = new java.awt.CheckboxMenuItem(si.label, si.id.equals(cur));
+                final String id = si.id;
+                it.addItemListener(e -> SwingUtilities.invokeLater(() -> setScreen(id)));
+                screenMenu.add(it);
+            }
+        }
+        if (settings != null) settings.refreshScreens();
+    }
+
     /** Off the taskbar and Alt-Tab, and never takes focus from the app you're using. */
     private void styleWindow() {
         if (hwnd == null) hwnd = Win32.find(TITLE);
@@ -276,7 +371,7 @@ public final class Desktop {
                 h = d.height;
             }
         } else {
-            Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            Rectangle r = chosenScreen().usable;
             if (!r.equals(screen)) {
                 screen = new Rectangle(r);
                 frame.setBounds(r);
@@ -313,7 +408,10 @@ public final class Desktop {
             acc -= TICK_NS;
             ticks++;
             tickCount++;
-            if (!windowed && tickCount % 50 == 0) updateSize(false);   // resolution or taskbar changed
+            if (tickCount % 50 == 0) {
+                checkScreens();                                             // a monitor plugged in or out
+                if (!windowed) updateSize(false);                           // resolution or taskbar changed
+            }
         }
         updateHover();
         boolean light = prefs.get(KEY_LIGHT, 0) != 0;
@@ -431,6 +529,7 @@ public final class Desktop {
         bat.addActionListener(e -> SwingUtilities.invokeLater(world::spawnBat));
         modeItem = new MenuItem(windowed ? "Show on the desktop instead" : "Show in a window instead");
         modeItem.addActionListener(e -> SwingUtilities.invokeLater(() -> setWindowed(!windowed)));
+        screenMenu = new java.awt.Menu("Desktop screen");
         hideItem = new MenuItem("Hide stickmen");
         hideItem.addActionListener(e -> SwingUtilities.invokeLater(() -> setShown(!shown)));
         MenuItem quit = new MenuItem("Quit");
@@ -441,8 +540,10 @@ public final class Desktop {
         menu.add(bat);
         menu.addSeparator();
         menu.add(modeItem);
+        menu.add(screenMenu);
         menu.add(hideItem);
         menu.add(quit);
+        refreshScreenMenus();
         trayIcon = new TrayIcon(Icons.stickman(64), "Stick Ranger", menu);
         trayIcon.setImageAutoSize(true);
         trayIcon.addActionListener(e -> openSettings());
@@ -581,12 +682,23 @@ public final class Desktop {
             return d;
         }
 
+        String getStr(String k, String def) { return p.getProperty(k, def); }
+
+        void putStr(String k, String v) {
+            p.setProperty(k, v);
+            save();
+        }
+
         int get(String k, int def) {
             try { return Integer.parseInt(p.getProperty(k, String.valueOf(def)).trim()); } catch (Exception e) { return def; }
         }
 
         void put(String k, int v) {
             p.setProperty(k, String.valueOf(v));
+            save();
+        }
+
+        private void save() {
             try (OutputStream o = new FileOutputStream(file)) { p.store(o, "Stick Ranger"); } catch (Exception ignored) { }
         }
     }

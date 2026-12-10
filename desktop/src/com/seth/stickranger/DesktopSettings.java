@@ -47,6 +47,9 @@ final class DesktopSettings {
     private final Desktop.Prefs prefs;
     private final JFrame frame = new JFrame("Stick Ranger");
     private final JButton showBtn = new JButton();
+    private final JComboBox<String> screenBox = new JComboBox<>();
+    private final ArrayList<String> screenIds = new ArrayList<>();
+    private boolean fillingScreens;
     private final javax.swing.JRadioButton onDesktop = new javax.swing.JRadioButton(
             "On my desktop: along the screen edges, clicks pass through to my apps");
     private final javax.swing.JRadioButton inWindow = new javax.swing.JRadioButton(
@@ -84,6 +87,15 @@ final class DesktopSettings {
         inWindow.addActionListener(e -> d.setWindowed(true));
         where.add(onDesktop, full(0));
         where.add(inWindow, full(1));
+        JPanel scr = new JPanel(new GridBagLayout());
+        screenBox.addActionListener(e -> {
+            if (fillingScreens) return;
+            int i = screenBox.getSelectedIndex();
+            if (i >= 0 && i < screenIds.size()) d.setScreen(screenIds.get(i));
+        });
+        row(scr, 0, "Screen", screenBox);
+        where.add(scr, full(2));
+        refreshScreens();
         refreshMode();
         add(root, where);
 
@@ -187,6 +199,24 @@ final class DesktopSettings {
 
     void refreshMode() {
         (d.isWindowed() ? inWindow : onDesktop).setSelected(true);
+        screenBox.setEnabled(!d.isWindowed());
+        screenBox.setToolTipText(d.isWindowed() ? "The window can go on any screen: just drag it there" : null);
+    }
+
+    /** The monitor list, numbered left to right, with the overlay's screen selected. */
+    void refreshScreens() {
+        fillingScreens = true;
+        screenBox.removeAllItems();
+        screenIds.clear();
+        String cur = d.chosenScreen().id;
+        int sel = 0;
+        for (Desktop.ScreenInfo si : Desktop.screens()) {
+            if (si.id.equals(cur)) sel = screenIds.size();
+            screenIds.add(si.id);
+            screenBox.addItem(si.label);
+        }
+        if (!screenIds.isEmpty()) screenBox.setSelectedIndex(sel);
+        fillingScreens = false;
     }
 
     void refreshShown() {
