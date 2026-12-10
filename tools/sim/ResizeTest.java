@@ -8,11 +8,11 @@ import java.util.Random;
  * the simulation throws, a body blows up, or a stickman ends up outside the
  * world once it has settled.
  *
- *   args: [minW minH]   smallest size in game pixels (default 40 30)
+ *   args: [minW minH]   smallest size in game pixels (default 32 24, the desktop window minimum)
  */
 public class ResizeTest {
     public static void main(String[] a) {
-        int minW = a.length > 1 ? Integer.parseInt(a[0]) : 40, minH = a.length > 1 ? Integer.parseInt(a[1]) : 30;
+        int minW = a.length > 1 ? Integer.parseInt(a[0]) : 32, minH = a.length > 1 ? Integer.parseInt(a[1]) : 24;
         Random r = new Random(7);
         World w = new World();
         int[] cls = {Stick.CLASS_EARTH, Stick.CLASS_TECH, Stick.CLASS_FIRE, Stick.CLASS_WATER};
