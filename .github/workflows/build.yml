@@ -24,10 +24,10 @@ jobs:
 
       # Signed with the shared key in signing/shared.jks, so every build
       # installs as an update over the last one.
+      # Version code keeps climbing past the hand-built v12, so Android always
+      # treats a newer build as an update (it refuses to install a lower one).
       - name: Build
-        env:
-          VERSION_CODE: ${{ github.run_number }}
-        run: bash build.sh
+        run: VERSION_CODE=$((100 + ${{ github.run_number }})) VERSION_NAME="12.${{ github.run_number }}" bash build.sh
 
       - uses: actions/upload-artifact@v4
         with:
