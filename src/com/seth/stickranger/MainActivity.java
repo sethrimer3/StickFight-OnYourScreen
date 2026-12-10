@@ -1,0 +1,362 @@
+package com.seth.stickranger;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+
+/** Settings screen: dark, card-based, everything applies live while they're out. */
+public class MainActivity extends Activity {
+    // palette
+    static final int BG = 0xFF111317, CARD = 0xFF1A1D23, CHIP = 0xFF262A32, LINE = 0xFF2C313A;
+    static final int TEXT = 0xFFE7E9EE, MUTED = 0xFF8A93A3, ACCENT = 0xFFF6E7A8, ACCENT_TEXT = 0xFF1A1600;
+
+    static final String[] TEAM_NAMES = {"Yellow", "Red", "Blue", "Green"};
+    static final String[] CLASS_NAMES = {"Weapons", "Waterbender", "Earthbender", "Firebender", "Tech"};
+    static final int[] CLASS_COLORS = {0xFFF6E7A8, 0xFF7CC4F2, 0xFFC9A574, 0xFFF08A34, 0xFF8FF8FF};
+    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff"};
+    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF};
+    static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Flames", "Machine gun"};
+    static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_FLAME, Stick.RANGED_GUN};
+
+    private boolean wantStart = false;
+    private float dp;
+    private SharedPreferences prefs;
+    private final ArrayList<View> slotViews = new ArrayList<>();
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        dp = getResources().getDisplayMetrics().density;
+        prefs = getSharedPreferences(StickService.PREFS, MODE_PRIVATE);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(px(16), px(28), px(16), px(28));
+
+        // ---- header ----
+        TextView title = text("Stick Ranger", 28, TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        root.addView(title);
+        TextView sub = text("Pixel stickmen that live on the edges of your screen.", 14, MUTED);
+        sub.setPadding(0, px(2), 0, px(16));
+        root.addView(sub);
+
+        LinearLayout actions = row();
+        TextView start = button("Start", true);
+        start.setOnClickListener(v -> startStickmen());
+        TextView stop = button("Stop", false);
+        stop.setOnClickListener(v -> stopService(new Intent(this, StickService.class)));
+        actions.addView(start, weighted(px(8)));
+        actions.addView(stop, weighted(0));
+        root.addView(actions);
+        root.addView(space(16));
+
+        // ---- world ----
+        LinearLayout world = card("World");
+        int count = prefs.getInt(StickService.KEY_COUNT, 1);
+        slider(world, "Stickmen", 1, 4, count, v -> String.valueOf(v), v -> {
+            prefs.edit().putInt(StickService.KEY_COUNT, v).apply();
+            refreshSlots(v);
+        });
+        slider(world, "Enemy spawn rate", 0, 20, prefs.getInt(StickService.KEY_SPAWN, 1),
+                v -> v == 0 ? "None" : v + "×", v -> prefs.edit().putInt(StickService.KEY_SPAWN, v).apply());
+        slider(world, "Respawn", 0, StickService.RESPAWN_SECONDS.length - 1,
+                prefs.getInt(StickService.KEY_RESPAWN, StickService.RESPAWN_DEFAULT),
+                v -> StickService.RESPAWN_SECONDS[v] == 0 ? "Off" : StickService.RESPAWN_SECONDS[v] + " s",
+                v -> prefs.edit().putInt(StickService.KEY_RESPAWN, v).apply());
+        slider(world, "Stickman vs stickman damage", 1, 20,
+                prefs.getInt(StickService.KEY_PVP, StickService.PVP_DEFAULT_PCT) / 5,
+                v -> v * 5 + "%", v -> prefs.edit().putInt(StickService.KEY_PVP, v * 5).apply());
+        root.addView(world);
+
+        // ---- stickmen ----
+        for (int slot = 0; slot < 4; slot++) root.addView(slotCard(slot));
+        refreshSlots(count);
+
+        // ---- spawn now ----
+        LinearLayout spawn = card("Spawn now");
+        LinearLayout spawnRow = row();
+        TextView slime = button("Slime", false);
+        slime.setOnClickListener(v -> sendAction(StickService.ACTION_SLIME));
+        TextView bat = button("Bat", false);
+        bat.setOnClickListener(v -> sendAction(StickService.ACTION_BAT));
+        spawnRow.addView(slime, weighted(px(8)));
+        spawnRow.addView(bat, weighted(0));
+        spawn.addView(spawnRow);
+        root.addView(spawn);
+
+        // ---- how it works ----
+        LinearLayout help = card("How it works");
+        help.addView(text(
+                "• Drag any part of a stickman to move him. Fling him and he falls with real gravity; set him down gently by an edge and he holds on.\n"
+                + "• Put one on the top edge and he stays up there until you move him. Tap one to make him hop and turn.\n"
+                + "• Different teams fight each other: ninja leaps, mid-air slashes, flips over incoming shots and combat rolls. Slimes and bats hurt everyone.\n"
+                + "• The staff bonks enemies and heals the most-hurt teammate nearby, plus himself.\n"
+                + "• Benders replace both weapons. Water: tai-chi water whips, ice shards, ice walls. Earth: thrown boulders, sand waves, stalagmites that launch enemies or block shots. Firebender: fireball combos, spinning fire kicks, flame jets, rocket leaps and rare lightning. Tech: arm plasma blaster, charged plasma cannon, homing micro-missiles, sweeping laser, jetpack hover, energy shield, blink teleport and an energy blade.\n"
+                + "• A fallen stickman breaks apart; when he respawns, light shines down and his pieces fly back together.",
+                14, MUTED));
+        root.addView(help);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFillViewport(true);
+        scroll.addView(root);
+        setContentView(scroll);
+
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+        }
+    }
+
+    // ---------- stickman cards ----------
+    private View slotCard(int slot) {
+        LinearLayout c = card(null);
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        final View dot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(Stick.TEAM_HEAD[prefs.getInt(StickService.KEY_TEAM + slot, 0)]);
+        dot.setBackground(dotBg);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(px(12), px(12));
+        dlp.rightMargin = px(10);
+        head.addView(dot, dlp);
+        TextView name = text("Stickman " + (slot + 1), 17, TEXT);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(name);
+        c.addView(head);
+
+        int[] teamColors = Stick.TEAM_HEAD;
+        chipRow(c, "Team", TEAM_NAMES, teamColors,
+                prefs.getInt(StickService.KEY_TEAM + slot, 0), i -> {
+                    prefs.edit().putInt(StickService.KEY_TEAM + slot, i).apply();
+                    dotBg.setColor(Stick.TEAM_HEAD[i]);
+                });
+        final View[] weaponRows = new View[2];
+        int cls = prefs.getInt(StickService.KEY_CLASS + slot, Stick.CLASS_NONE);
+        chipRow(c, "Class", CLASS_NAMES, CLASS_COLORS, cls, i -> {
+            prefs.edit().putInt(StickService.KEY_CLASS + slot, i).apply();
+            for (View v : weaponRows) v.setAlpha(i == 0 ? 1f : 0.35f);
+        });
+        weaponRows[0] = chipRow(c, "Melee", MELEE_NAMES, null,
+                indexOf(MELEE_IDS, prefs.getInt(StickService.KEY_MELEE + slot, -1)),
+                i -> prefs.edit().putInt(StickService.KEY_MELEE + slot, MELEE_IDS[i]).apply());
+        weaponRows[1] = chipRow(c, "Ranged", RANGED_NAMES, null,
+                indexOf(RANGED_IDS, prefs.getInt(StickService.KEY_RANGED + slot, -1)),
+                i -> prefs.edit().putInt(StickService.KEY_RANGED + slot, RANGED_IDS[i]).apply());
+        for (View v : weaponRows) v.setAlpha(cls == 0 ? 1f : 0.35f);
+        slotViews.add(c);
+        return c;
+    }
+
+    /** Stickmen beyond the chosen count are dimmed (their settings still save). */
+    private void refreshSlots(int count) {
+        for (int i = 0; i < slotViews.size(); i++) slotViews.get(i).setAlpha(i < count ? 1f : 0.35f);
+    }
+
+    private static int indexOf(int[] ids, int id) {
+        for (int i = 0; i < ids.length; i++) if (ids[i] == id) return i;
+        return 0;
+    }
+
+    // ---------- actions ----------
+    private void startStickmen() {
+        if (!Settings.canDrawOverlays(this)) {
+            wantStart = true;
+            Toast.makeText(this, "Allow \"Display over other apps\" for Stick Ranger, then come back",
+                    Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } else {
+            startForegroundService(new Intent(this, StickService.class));
+            Toast.makeText(this, "They're out!", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void sendAction(String action) {
+        if (Settings.canDrawOverlays(this)) {
+            startForegroundService(new Intent(this, StickService.class).setAction(action));
+        } else {
+            Toast.makeText(this, "Tap Start first", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (wantStart && Settings.canDrawOverlays(this)) {
+            wantStart = false;
+            startStickmen();
+        }
+    }
+
+    // ---------- little UI kit ----------
+    interface IntCb { void on(int v); }
+    interface Fmt { String of(int v); }
+
+    private int px(float d) { return Math.round(d * dp); }
+
+    private TextView text(String s, float sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setLineSpacing(px(2), 1f);
+        return t;
+    }
+
+    private View space(int h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, px(h)));
+        return v;
+    }
+
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        return r;
+    }
+
+    private LinearLayout.LayoutParams weighted(int rightMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = rightMargin;
+        return lp;
+    }
+
+    private GradientDrawable rounded(int color, float radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(px(radiusDp));
+        return g;
+    }
+
+    private LinearLayout card(String header) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(rounded(CARD, 16));
+        c.setPadding(px(16), px(14), px(16), px(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = px(12);
+        c.setLayoutParams(lp);
+        if (header != null) {
+            TextView h = text(header.toUpperCase(), 12, MUTED);
+            h.setLetterSpacing(0.1f);
+            h.setTypeface(Typeface.DEFAULT_BOLD);
+            h.setPadding(0, 0, 0, px(6));
+            c.addView(h);
+        }
+        return c;
+    }
+
+    private TextView button(String label, boolean primary) {
+        TextView t = text(label, 16, primary ? ACCENT_TEXT : TEXT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(px(12), px(14), px(12), px(14));
+        GradientDrawable bg = rounded(primary ? ACCENT : CHIP, 14);
+        if (!primary) bg.setStroke(px(1), LINE);
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg, null));
+        t.setClickable(true);
+        return t;
+    }
+
+    private void slider(LinearLayout parent, String label, int min, int max, int value, Fmt fmt, IntCb cb) {
+        LinearLayout head = row();
+        head.setPadding(0, px(10), 0, 0);
+        TextView l = text(label, 15, TEXT);
+        head.addView(l, weighted(0));
+        final TextView val = text(fmt.of(value), 15, ACCENT);
+        val.setTypeface(Typeface.DEFAULT_BOLD);
+        head.addView(val);
+        parent.addView(head);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max - min);
+        bar.setProgress(Math.max(0, Math.min(max - min, value - min)));
+        bar.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        bar.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(LINE));
+        bar.setPadding(px(4), px(8), px(4), px(4));
+        bar.setOnSeekBarChangeListener(new SeekListener(val, fmt, cb, min));
+        parent.addView(bar);
+    }
+
+    static final class SeekListener implements SeekBar.OnSeekBarChangeListener {
+        private final TextView val; private final Fmt fmt; private final IntCb cb; private final int min;
+        SeekListener(TextView val, Fmt fmt, IntCb cb, int min) { this.val = val; this.fmt = fmt; this.cb = cb; this.min = min; }
+        @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
+            val.setText(fmt.of(p + min));
+            if (user) cb.on(p + min);
+        }
+        @Override public void onStartTrackingTouch(SeekBar s) { }
+        @Override public void onStopTrackingTouch(SeekBar s) { }
+    }
+
+    /** A labelled row of pill chips; one is selected. `colors` tints the selected chip (else the accent). */
+    LinearLayout chipRow(LinearLayout parent, String label, String[] names, int[] colors, int selected, IntCb cb) {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        parent.addView(wrap);
+        TextView l = text(label, 13, MUTED);
+        l.setPadding(0, px(12), 0, px(6));
+        wrap.addView(l);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = row();
+        final TextView[] views = new TextView[names.length];
+        final int[] sel = {selected};
+        Runnable paint = () -> {
+            for (int i = 0; i < views.length; i++) {
+                boolean on = i == sel[0];
+                int onColor = colors != null ? colors[i] : ACCENT;
+                GradientDrawable bg = rounded(on ? onColor : CHIP, 18);
+                if (!on) bg.setStroke(px(1), colors != null ? (colors[i] & 0x00FFFFFF) | 0x66000000 : LINE);
+                views[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg, null));
+                views[i].setTextColor(on ? 0xFF15171B : TEXT);
+                views[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            }
+        };
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            TextView chip = text(names[i], 14, TEXT);
+            chip.setPadding(px(14), px(7), px(14), px(7));
+            chip.setOnClickListener(v -> {
+                sel[0] = idx;
+                paint.run();
+                cb.on(idx);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = px(8);
+            chips.addView(chip, lp);
+            views[i] = chip;
+        }
+        paint.run();
+        hs.addView(chips);
+        wrap.addView(hs);
+        return wrap;
+    }
+}

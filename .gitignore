@@ -1,0 +1,12 @@
+# build output
+build/
+*.apk
+
+# signing keys: never commit these
+*.jks
+*.keystore
+
+# headless simulator output
+tools/sim/cls/
+tools/sim/out/
+*.idsig
