@@ -2,9 +2,10 @@
 build/
 *.apk
 
-# signing keys: never commit these
+# signing keys: only the deliberately shared one is committed
 *.jks
 *.keystore
+!signing/shared.jks
 
 # headless simulator output
 tools/sim/cls/

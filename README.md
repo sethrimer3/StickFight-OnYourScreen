@@ -29,13 +29,9 @@ export ANDROID_HOME=/path/to/android-sdk     # needs platforms;android-34 and bu
 ./build.sh                                   # -> StickRanger.apk
 ```
 
-Signing works one of two ways:
-- **Release key:** set `KEYSTORE`, `KEYSTORE_PASS` and `KEY_ALIAS`. APKs built this way install as updates over each other.
-- **Debug key (default):** without those, a local `debug.jks` is generated.
+**Signing:** every build is signed with the shared key in `signing/shared.jks` (alias `stick`, password `stickpass`), so any APK, whether built locally or on GitHub, installs as an update over any other. The key is public on purpose. Because of that, only install Stick Ranger APKs you built or downloaded from this repo's own Actions runs. To sign with a different key instead, set `KEYSTORE`, `KEYSTORE_PASS` and `KEY_ALIAS`.
 
-Keystores are git-ignored.
-
-**On GitHub:** every push runs the workflow in `.github/workflows/build.yml`. It runs the headless smoke test, builds the APK and uploads it as the **StickRanger-apk** artifact (Actions tab, then a run, then Artifacts). To have CI sign with your release key, add the repository secrets `KEYSTORE_B64` (`base64 -w0 your.jks`), `KEYSTORE_PASS` and `KEY_ALIAS`.
+**On GitHub:** every push runs the workflow in `.github/workflows/build.yml`. It runs the headless smoke test, builds the APK and uploads it as the **StickRanger-apk** artifact (Actions tab, then a run, then Artifacts).
 
 ## Headless simulator
 

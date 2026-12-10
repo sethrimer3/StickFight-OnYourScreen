@@ -22,22 +22,10 @@ jobs:
       - name: Headless physics smoke test
         run: bash tools/sim/run.sh smoke
 
-      # Optional release signing: add repository secrets KEYSTORE_B64 (base64 of
-      # the .jks), KEYSTORE_PASS and KEY_ALIAS so CI builds install as updates.
-      # Without them the APK is signed with a throwaway debug key.
-      - name: Signing key
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          fi
-
+      # Signed with the shared key in signing/shared.jks, so every build
+      # installs as an update over the last one.
       - name: Build
         env:
-          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           VERSION_CODE: ${{ github.run_number }}
         run: bash build.sh
 

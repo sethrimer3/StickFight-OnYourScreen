@@ -4,9 +4,9 @@
 # Needs: a JDK (17+) and an Android SDK with platforms;android-34 and
 # build-tools;34.0.0. The SDK is found from ANDROID_HOME / ANDROID_SDK_ROOT.
 #
-# Signing: set KEYSTORE (path), KEYSTORE_PASS and optionally KEY_ALIAS to sign
-# with your release key, so the APK installs as an update over earlier ones.
-# Without them a local debug key (debug.jks, git-ignored) is made and used.
+# Signing: by default every build is signed with the shared key committed in
+# signing/shared.jks, so any build (local or GitHub) installs as an update over
+# any other. Set KEYSTORE, KEYSTORE_PASS and KEY_ALIAS to use a different key.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -35,12 +35,9 @@ cp build/base.apk build/unsigned.apk
 if [ -n "${KEYSTORE:-}" ]; then
     KS="$KEYSTORE"; PASS="${KEYSTORE_PASS:?set KEYSTORE_PASS}"; ALIAS="${KEY_ALIAS:-stick}"
 else
-    KS="debug.jks"; PASS="android"; ALIAS="debug"
-    if [ ! -f "$KS" ]; then
-        echo "No KEYSTORE set: making a local debug key ($KS)."
-        keytool -genkeypair -keystore "$KS" -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "$PASS" -keypass "$PASS" -dname "CN=Stick Ranger debug" >/dev/null 2>&1
-    fi
+    # The shared key. It's public on purpose: this is a personal hobby app, and
+    # one key for every build means updates always install over each other.
+    KS="signing/shared.jks"; PASS="stickpass"; ALIAS="stick"
 fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$PASS" --ks-key-alias "$ALIAS" --out StickRanger.apk build/aligned.apk
 "$BT/apksigner" verify StickRanger.apk
