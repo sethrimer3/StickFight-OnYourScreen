@@ -37,6 +37,8 @@ export ANDROID_HOME=/path/to/android-sdk     # needs platforms;android-34 and bu
 
 The same stickmen, on a Windows desktop. They walk along the screen edges and the top of the taskbar, drawn in a see-through, always-on-top window. Clicks pass straight through to your apps everywhere except on a stickman, so you can grab and throw them with the mouse. A tray icon opens the settings (the same options as the phone) and has Spawn, Hide and Quit.
 
+Or put them **in a window** instead: an ordinary window with a black background that you can move and resize. The stickmen fight along its edges, and the arena follows the window's size live, down to a tiny 96 × 72 pixels. Pick it under **Where they live** in the settings, from the tray menu, or start with `StickRanger.exe --window`. Right-click inside the window for a menu; closing it quits.
+
 It needs no admin rights: it's a portable folder with its own Java runtime, and it keeps its settings in `%APPDATA%\StickRanger`. "Start when I sign in to Windows" puts a small launcher in your own Startup folder.
 
 **Get it:** Actions tab, then a run, then download **StickRanger-windows**. Unzip it anywhere (Documents is fine) and run `StickRanger\StickRanger.exe`. The exe isn't code-signed, so Windows may show "Windows protected your PC" the first time: click **More info**, then **Run anyway**. Computers locked down to approved apps only may block it outright.
@@ -54,7 +56,7 @@ desktop/build.sh package    # -> desktop/build/app/StickRanger/ (portable, with 
 
 ```
 tools/sim/run.sh 20 tafW 0123    # 20 s; classes tech/water/fire/weapons; teams 0,1,2,3 -> tools/sim/out/*.png
-tools/sim/run.sh smoke           # the CI physics check
+tools/sim/run.sh smoke           # the CI physics checks (battles, plus live resizing down to the window minimum)
 ```
 
 ## Layout

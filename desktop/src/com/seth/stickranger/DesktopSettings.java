@@ -47,6 +47,10 @@ final class DesktopSettings {
     private final Desktop.Prefs prefs;
     private final JFrame frame = new JFrame("Stick Ranger");
     private final JButton showBtn = new JButton();
+    private final javax.swing.JRadioButton onDesktop = new javax.swing.JRadioButton(
+            "On my desktop: along the screen edges, clicks pass through to my apps");
+    private final javax.swing.JRadioButton inWindow = new javax.swing.JRadioButton(
+            "In a window: a black arena you can move and resize");
     private JScrollPane scroll;
     private final ArrayList<JPanel> slotPanels = new ArrayList<>();
     private final ArrayList<JComboBox<String>[]> weaponBoxes = new ArrayList<>();
@@ -70,6 +74,18 @@ final class DesktopSettings {
         top.add(quit);
         refreshShown();
         add(root, top);
+
+        // ---- where ----
+        JPanel where = section("Where they live");
+        javax.swing.ButtonGroup g = new javax.swing.ButtonGroup();
+        g.add(onDesktop);
+        g.add(inWindow);
+        onDesktop.addActionListener(e -> d.setWindowed(false));
+        inWindow.addActionListener(e -> d.setWindowed(true));
+        where.add(onDesktop, full(0));
+        where.add(inWindow, full(1));
+        refreshMode();
+        add(root, where);
 
         // ---- world ----
         JPanel world = section("World");
@@ -125,8 +141,10 @@ final class DesktopSettings {
         // ---- how it works ----
         JPanel help = section("How it works");
         JTextArea t = new JTextArea(
-                "• The stickmen walk along the edges of your screen and the top of the taskbar. Clicks go straight "
-                + "through to your apps everywhere except on a stickman.\n"
+                "• On the desktop, the stickmen walk along the edges of your screen and the top of the taskbar, and "
+                + "clicks go straight through to your apps everywhere except on a stickman.\n"
+                + "• In a window, they fight on its edges. Resize it and the arena follows, down to a tiny size. "
+                + "Right-click inside it for a menu.\n"
                 + "• Drag a stickman to move him; fling him and he falls. Set him down by an edge and he holds on. "
                 + "Click one to make him hop and turn.\n"
                 + "• Different teams fight each other. Slimes and bats hurt everyone.\n"
@@ -165,6 +183,10 @@ final class DesktopSettings {
         frame.setState(JFrame.NORMAL);
         frame.toFront();
         frame.requestFocus();
+    }
+
+    void refreshMode() {
+        (d.isWindowed() ? inWindow : onDesktop).setSelected(true);
     }
 
     void refreshShown() {

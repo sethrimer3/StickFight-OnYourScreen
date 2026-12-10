@@ -40,18 +40,25 @@ import javax.swing.Timer;
 import javax.swing.UIManager;
 
 /**
- * The Windows desktop version: the same World as the phone, drawn in a
- * borderless, see-through, always-on-top window that covers the screen above
- * the taskbar.
+ * The Windows desktop version: the same World as the phone, shown one of two ways.
  *
- * Clicks: the window passes every click through to the apps below
+ * Desktop overlay: a borderless, see-through, always-on-top window covering the
+ * screen above the taskbar. It passes every click through to the apps below
  * (WS_EX_TRANSPARENT) except while the mouse is over a stickman, so he can be
- * grabbed and thrown like on the phone. Nothing here needs admin rights.
+ * grabbed and thrown like on the phone.
+ *
+ * Window: an ordinary resizable window with a black background. The stickmen
+ * live on its edges, and the world takes the window's size, down to MIN_W x MIN_H.
+ *
+ * Nothing here needs admin rights.
  */
 public final class Desktop {
     static final String KEY_COUNT = "count", KEY_SPAWN = "spawnMult", KEY_RESPAWN = "respawnIdx",
             KEY_TEAM = "team", KEY_PVP = "pvpPct", KEY_MELEE = "melee", KEY_RANGED = "ranged",
-            KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro";
+            KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
+            KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
+    static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
+    static final int MIN_W = 32, MIN_H = 24;          // smallest window world, in game pixels (a stickman is ~17 tall)
     static final int PVP_DEFAULT_PCT = 10;
     static final int[] RESPAWN_SECONDS = {0, 3, 5, 10, 20, 30, 60};
     static final int RESPAWN_DEFAULT = 2;
@@ -66,14 +73,15 @@ public final class Desktop {
     private Canvas canvas;
     private MemorySegment hwnd;
     private Rectangle screen = new Rectangle();
-    private int offX, offY;
+    private int areaW = -1, areaH = -1, offX, offY;
+    private boolean windowed;
     BufferedImage img;
     private int[] buf;
     private long lastNanos, acc;
     private int tickCount;
     private boolean shown = true, passThrough = false;
     private TrayIcon trayIcon;
-    private MenuItem hideItem;
+    private MenuItem hideItem, modeItem;
     private DesktopSettings settings;
 
     // mouse: one drag at a time
@@ -81,7 +89,14 @@ public final class Desktop {
     private long downTime;
     private float downX, downY;
 
+    private static int forcedMode = -1;
+
+    /** Optional argument: --window or --overlay (otherwise the saved choice). */
     public static void main(String[] a) {
+        for (String x : a) {
+            if (x.equals("--window")) forcedMode = MODE_WINDOW;
+            if (x.equals("--overlay")) forcedMode = MODE_OVERLAY;
+        }
         try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); } catch (Exception ignored) { }
         if (!singleInstance()) {
             JOptionPane.showMessageDialog(null,
@@ -122,27 +137,9 @@ public final class Desktop {
             }
         } catch (Exception ignored) { }
 
-        frame = new JFrame(TITLE);
-        frame.setUndecorated(true);
-        frame.setType(Window.Type.UTILITY);
-        frame.setAlwaysOnTop(true);
-        frame.setFocusableWindowState(false);
-        frame.setAutoRequestFocus(false);
-        frame.setBackground(new Color(0, 0, 0, 0));
-        canvas = new Canvas(this);
-        frame.setContentPane(canvas);
-        MouseHandler mh = new MouseHandler(this);
-        canvas.addMouseListener(mh);
-        canvas.addMouseMotionListener(mh);
-
-        updateScreen(true);
+        if (forcedMode >= 0) prefs.put(KEY_MODE, forcedMode);
         applyPrefs();
-        frame.addNotify();                     // make the native window now, so its style can be set before it shows
-        hwnd = Win32.find(TITLE);
-        styleWindow();
-        frame.setVisible(true);
-        styleWindow();
-        setPassThrough(true);
+        buildFrame(prefs.get(KEY_MODE, MODE_OVERLAY) == MODE_WINDOW);
 
         setupTray();
         if (trayIcon == null) openSettings();  // no tray: the settings window is the only way in
@@ -153,6 +150,88 @@ public final class Desktop {
         t.start();
     }
 
+    /** Makes the window for the current mode (replacing any old one). The world carries on. */
+    private void buildFrame(boolean window) {
+        if (frame != null) {
+            saveWindowBounds();
+            if (dragIdx >= 0 && dragIdx < world.men.size()) world.release(world.men.get(dragIdx));
+            dragIdx = -1;
+            frame.dispose();
+        }
+        windowed = window;
+        hwnd = null;
+        passThrough = false;
+        areaW = areaH = -1;
+        canvas = new Canvas(this);
+        MouseHandler mh = new MouseHandler(this);
+        canvas.addMouseListener(mh);
+        canvas.addMouseMotionListener(mh);
+        if (window) {
+            frame = new JFrame("Stick Ranger");
+            frame.setIconImages(java.util.Arrays.asList(Icons.stickman(16), Icons.stickman(32), Icons.stickman(64)));
+            frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+            frame.addWindowListener(new CloseToQuit(this));
+            frame.setBackground(Color.BLACK);
+            canvas.setOpaque(true);
+            canvas.setPreferredSize(new java.awt.Dimension(prefs.get(KEY_WW, 720), prefs.get(KEY_WH, 420)));
+            frame.setContentPane(canvas);
+            frame.pack();
+            java.awt.Insets in = frame.getInsets();
+            frame.setMinimumSize(new java.awt.Dimension(MIN_W * P + in.left + in.right, MIN_H * P + in.top + in.bottom));
+            int x = prefs.get(KEY_WX, Integer.MIN_VALUE), y = prefs.get(KEY_WY, Integer.MIN_VALUE);
+            if (x == Integer.MIN_VALUE || !onSomeScreen(x, y)) frame.setLocationRelativeTo(null);
+            else frame.setLocation(x, y);
+            updateSize(true);
+            frame.setVisible(shown);
+        } else {
+            frame = new JFrame(TITLE);
+            frame.setUndecorated(true);
+            frame.setType(Window.Type.UTILITY);
+            frame.setAlwaysOnTop(true);
+            frame.setFocusableWindowState(false);
+            frame.setAutoRequestFocus(false);
+            frame.setBackground(new Color(0, 0, 0, 0));
+            canvas.setOpaque(false);
+            frame.setContentPane(canvas);
+            screen = new Rectangle();
+            updateSize(true);
+            frame.addNotify();                     // make the native window now, so its style can be set before it shows
+            hwnd = Win32.find(TITLE);
+            styleWindow();
+            frame.setVisible(shown);
+            styleWindow();
+            setPassThrough(true);
+        }
+        if (modeItem != null) modeItem.setLabel(window ? "Show on the desktop instead" : "Show in a window instead");
+        if (settings != null) settings.refreshMode();
+    }
+
+    boolean isWindowed() { return windowed; }
+
+    void setWindowed(boolean on) {
+        if (on == windowed) return;
+        prefs.put(KEY_MODE, on ? MODE_WINDOW : MODE_OVERLAY);
+        buildFrame(on);
+    }
+
+    private void saveWindowBounds() {
+        if (!windowed || frame == null || !frame.isShowing()) return;
+        if ((frame.getExtendedState() & JFrame.MAXIMIZED_BOTH) != 0) return;
+        Point p = frame.getLocation();
+        prefs.put(KEY_WX, p.x);
+        prefs.put(KEY_WY, p.y);
+        prefs.put(KEY_WW, canvas.getWidth());
+        prefs.put(KEY_WH, canvas.getHeight());
+    }
+
+    private static boolean onSomeScreen(int x, int y) {
+        for (GraphicsDevice g : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+            Rectangle b = g.getDefaultConfiguration().getBounds();
+            if (b.contains(x + 40, y + 10)) return true;
+        }
+        return false;
+    }
+
     /** Off the taskbar and Alt-Tab, and never takes focus from the app you're using. */
     private void styleWindow() {
         if (hwnd == null) hwnd = Win32.find(TITLE);
@@ -161,10 +240,11 @@ public final class Desktop {
     }
 
     private void setPassThrough(boolean on) {
+        if (windowed) on = false;
         if (on == passThrough) return;
         passThrough = on;
         if (hwnd != null) Win32.exStyle(hwnd, on ? Win32.WS_EX_TRANSPARENT : 0, on ? 0 : Win32.WS_EX_TRANSPARENT);
-        canvas.setCursor(Cursor.getPredefinedCursor(on ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
+        if (!windowed) canvas.setCursor(Cursor.getPredefinedCursor(on ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
     }
 
     void applyPrefs() {
@@ -181,18 +261,42 @@ public final class Desktop {
         if (dragIdx >= world.men.size()) dragIdx = -1;
     }
 
-    /** The primary screen minus the taskbar. Returns true if it changed. */
-    private boolean updateScreen(boolean force) {
-        Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        if (!force && r.equals(screen)) return false;
-        screen = new Rectangle(r);
-        int gw = Math.max(40, r.width / P), gh = Math.max(40, r.height / P);
-        offX = (r.width - gw * P) / 2;
-        offY = (r.height - gh * P) / 2;
-        world.resize(gw, gh);
-        img = new BufferedImage(gw, gh, BufferedImage.TYPE_INT_ARGB);
-        buf = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
-        frame.setBounds(r);
+    /**
+     * Fits the world to its area: the window's inside, or the primary screen
+     * minus the taskbar. Returns true if the size changed.
+     */
+    private boolean updateSize(boolean force) {
+        int w, h;
+        if (windowed) {
+            w = canvas.getWidth();
+            h = canvas.getHeight();
+            if (w <= 0 || h <= 0) {
+                java.awt.Dimension d = canvas.getPreferredSize();
+                w = d.width;
+                h = d.height;
+            }
+        } else {
+            Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            if (!r.equals(screen)) {
+                screen = new Rectangle(r);
+                frame.setBounds(r);
+            }
+            w = r.width;
+            h = r.height;
+        }
+        if (!force && w == areaW && h == areaH) return false;
+        areaW = w;
+        areaH = h;
+        int gw = Math.max(windowed ? MIN_W : 40, w / P), gh = Math.max(windowed ? MIN_H : 40, h / P);
+        offX = (w - gw * P) / 2;
+        offY = (h - gh * P) / 2;
+        if (gw != world.gw || gh != world.gh || img == null) {
+            world.resize(gw, gh);
+            img = new BufferedImage(gw, gh, BufferedImage.TYPE_INT_ARGB);
+            buf = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
+            world.render(buf);
+        }
+        canvas.repaint();
         return true;
     }
 
@@ -202,13 +306,14 @@ public final class Desktop {
         acc += Math.min(100_000_000L, now - lastNanos);
         lastNanos = now;
         if (!shown) { acc = 0; return; }
+        if (windowed) updateSize(false);   // follows the window live while it's being resized
         int ticks = 0;
         while (acc >= TICK_NS && ticks < 5) {
             world.tick();
             acc -= TICK_NS;
             ticks++;
             tickCount++;
-            if (tickCount % 50 == 0) updateScreen(false);   // resolution or taskbar changed
+            if (!windowed && tickCount % 50 == 0) updateSize(false);   // resolution or taskbar changed
         }
         updateHover();
         boolean light = prefs.get(KEY_LIGHT, 0) != 0;
@@ -224,9 +329,22 @@ public final class Desktop {
         PointerInfo pi = MouseInfo.getPointerInfo();
         if (pi == null) return;
         Point p = pi.getLocation();
+        if (windowed) {
+            if (!canvas.isShowing()) return;
+            Point c = canvas.getLocationOnScreen();
+            float gx = (p.x - c.x - offX) / (float) P, gy = (p.y - c.y - offY) / (float) P;
+            boolean over = manAt(gx, gy) >= 0;
+            if (over != hoverHand) {
+                hoverHand = over;
+                canvas.setCursor(Cursor.getPredefinedCursor(over ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+            }
+            return;
+        }
         float gx = (p.x - screen.x - offX) / (float) P, gy = (p.y - screen.y - offY) / (float) P;
         setPassThrough(manAt(gx, gy) < 0);
     }
+
+    private boolean hoverHand;
 
     /** The nearest stickman whose grab box holds this game-pixel point, or -1. */
     int manAt(float gx, float gy) {
@@ -245,6 +363,7 @@ public final class Desktop {
 
     // ---------- mouse ----------
     void press(MouseEvent e) {
+        if (e.isPopupTrigger()) { popup(e); return; }
         if (!SwingUtilities.isLeftMouseButton(e)) return;
         float gx = (e.getX() - offX) / (float) P, gy = (e.getY() - offY) / (float) P;
         int idx = manAt(gx, gy);
@@ -263,15 +382,41 @@ public final class Desktop {
     }
 
     void release(MouseEvent e) {
+        if (e.isPopupTrigger()) { popup(e); return; }
         if (dragIdx < 0) return;
         int idx = dragIdx;
         dragIdx = -1;
         canvas.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        hoverHand = true;
         if (idx >= world.men.size()) return;
         Stick s = world.men.get(idx);
         float gx = (e.getX() - offX) / (float) P, gy = (e.getY() - offY) / (float) P;
         world.release(s);
         if (e.getWhen() - downTime < 250 && Math.hypot(gx - downX, gy - downY) < 3) world.tap(s);
+    }
+
+    /** Right-click in the window: the same things as the tray menu. */
+    private void popup(MouseEvent e) {
+        if (!windowed || dragIdx >= 0) return;
+        javax.swing.JPopupMenu m = new javax.swing.JPopupMenu();
+        javax.swing.JMenuItem open = new javax.swing.JMenuItem("Settings...");
+        open.addActionListener(x -> openSettings());
+        javax.swing.JMenuItem slime = new javax.swing.JMenuItem("Spawn a slime");
+        slime.addActionListener(x -> world.spawnSlime());
+        javax.swing.JMenuItem bat = new javax.swing.JMenuItem("Spawn a bat");
+        bat.addActionListener(x -> world.spawnBat());
+        javax.swing.JMenuItem mode = new javax.swing.JMenuItem("Show on the desktop instead");
+        mode.addActionListener(x -> setWindowed(false));
+        javax.swing.JMenuItem quit = new javax.swing.JMenuItem("Quit");
+        quit.addActionListener(x -> quit());
+        m.add(open);
+        m.addSeparator();
+        m.add(slime);
+        m.add(bat);
+        m.addSeparator();
+        m.add(mode);
+        m.add(quit);
+        m.show(canvas, e.getX(), e.getY());
     }
 
     // ---------- tray and settings ----------
@@ -284,6 +429,8 @@ public final class Desktop {
         slime.addActionListener(e -> SwingUtilities.invokeLater(world::spawnSlime));
         MenuItem bat = new MenuItem("Spawn a bat");
         bat.addActionListener(e -> SwingUtilities.invokeLater(world::spawnBat));
+        modeItem = new MenuItem(windowed ? "Show on the desktop instead" : "Show in a window instead");
+        modeItem.addActionListener(e -> SwingUtilities.invokeLater(() -> setWindowed(!windowed)));
         hideItem = new MenuItem("Hide stickmen");
         hideItem.addActionListener(e -> SwingUtilities.invokeLater(() -> setShown(!shown)));
         MenuItem quit = new MenuItem("Quit");
@@ -293,6 +440,7 @@ public final class Desktop {
         menu.add(slime);
         menu.add(bat);
         menu.addSeparator();
+        menu.add(modeItem);
         menu.add(hideItem);
         menu.add(quit);
         trayIcon = new TrayIcon(Icons.stickman(64), "Stick Ranger", menu);
@@ -328,10 +476,14 @@ public final class Desktop {
         if (on) {
             lastNanos = System.nanoTime();
             frame.setVisible(true);
-            hwnd = Win32.find(TITLE);
-            passThrough = !passThrough;            // force the style to be written again
-            setPassThrough(!passThrough);
-            styleWindow();
+            if (!windowed) {
+                hwnd = Win32.find(TITLE);
+                passThrough = !passThrough;            // force the style to be written again
+                setPassThrough(!passThrough);
+                styleWindow();
+            } else {
+                frame.toFront();
+            }
         } else {
             if (dragIdx >= 0 && dragIdx < world.men.size()) world.release(world.men.get(dragIdx));
             dragIdx = -1;
@@ -342,6 +494,7 @@ public final class Desktop {
     }
 
     void quit() {
+        saveWindowBounds();
         if (trayIcon != null) SystemTray.getSystemTray().remove(trayIcon);
         System.exit(0);
     }
@@ -360,11 +513,18 @@ public final class Desktop {
         @Override
         protected void paintComponent(Graphics g0) {
             Graphics2D g = (Graphics2D) g0.create();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            if (d.windowed) {
+                g.setColor(Color.BLACK);
+                g.fillRect(0, 0, getWidth(), getHeight());
+                if (d.img != null) g.drawImage(d.img, d.offX, d.offY, d.img.getWidth() * P, d.img.getHeight() * P, null);
+                g.dispose();
+                return;
+            }
             g.setComposite(AlphaComposite.Src);
             g.setColor(clear);
             g.fillRect(0, 0, getWidth(), getHeight());
             if (d.img != null) {
-                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
                 g.drawImage(d.img, d.offX, d.offY, d.img.getWidth() * P, d.img.getHeight() * P, null);
                 // A layered window lets clicks through where it's fully clear, so put a
                 // near-invisible box behind each stickman for the mouse to catch.
@@ -387,6 +547,12 @@ public final class Desktop {
         @Override public void mousePressed(MouseEvent e) { d.press(e); }
         @Override public void mouseDragged(MouseEvent e) { d.drag(e); }
         @Override public void mouseReleased(MouseEvent e) { d.release(e); }
+    }
+
+    static final class CloseToQuit extends java.awt.event.WindowAdapter {
+        private final Desktop d;
+        CloseToQuit(Desktop d) { this.d = d; }
+        @Override public void windowClosing(java.awt.event.WindowEvent e) { d.quit(); }
     }
 
     static final class TrayClick extends MouseAdapter {
