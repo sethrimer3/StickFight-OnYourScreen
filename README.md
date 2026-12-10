@@ -12,7 +12,7 @@ An Android "desktop pet" app (shown as **Stick Ranger** on the phone): soft-body
     - Ranged: bow, shuriken (from Breakout-BallsAndSquares), blue flames (TowerDefense wizard fire), or a machine gun with tracers.
 - **Classes that replace the weapons:**
     - Waterbender: tai-chi water whips, ice shards, ice walls.
-    - Earthbender: thrown boulders, sand waves, launching stalagmites.
+    - Earthbender: everything is made of falling-sand grains (Powder Toy style). Boulders are gathered from loose grains, waves lift the ground as they pass, and stalagmites are packed grain by grain. Shots, blades, blasts and running feet knock grains loose.
     - Firebender: fireball combos, spinning fire kicks, flame jets, rocket leaps, lightning.
     - Tech: plasma blaster and cannon, homing micro-missiles, sweeping laser, jetpack hover, energy shield, blink teleport, energy blade.
 - **Acrobatics:** ninja leaps with flips, mid-air attacks, dodge flips, combat rolls and afterimages.
@@ -50,5 +50,6 @@ tools/sim/run.sh smoke           # the CI physics check
 | `src/.../Stick.java` | Per-stickman state: team, loadout, class, health, acrobatics, mind. |
 | `src/.../World.java` | Everything else in the scene: AI, weapons, enemies, projectiles, particles, death and respawn, and the pixel renderer. |
 | `src/.../Bend.java` | The four classes (water, earth, fire, tech). |
+| `src/.../Sand.java` | Falling-sand grid and free grains used by earthbending. |
 | `src/.../StickService.java` | The overlay: a full-screen pass-through pixel layer, one touch target per stickman, and the accelerometer. |
 | `src/.../MainActivity.java` | The settings screen. |

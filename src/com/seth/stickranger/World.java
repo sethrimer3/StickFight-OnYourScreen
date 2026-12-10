@@ -92,6 +92,7 @@ final class World {
 
     final Random rnd = new Random();
     final Bend bend = new Bend(this);
+    final Sand sand = new Sand(this);
     int gw, gh;              // grid size in game pixels
     float minC = 1, maxX, maxY;
     int clock = 0;
@@ -150,6 +151,7 @@ final class World {
         gh = h;
         maxX = gw - 2;
         maxY = gh - 2;
+        sand.resize(gw, gh);
         syncMen();
     }
 
@@ -270,6 +272,7 @@ final class World {
 
         for (Stick s : men) tickMan(s);
         bend.tick();
+        sand.tick();
 
         for (int i = slimes.size() - 1; i >= 0; i--) {
             Slime sl = slimes.get(i);
@@ -500,7 +503,8 @@ final class World {
         }
         man.clampSpeed(14);
         if (!man.isFinite()) { spawnMan(s, gw * 0.5f, maxY, BOTTOM); return; }
-        bend.collideMan(s);                                     // stone and ice walls are solid
+        bend.collideMan(s);                                     // ice walls are solid
+        sand.collideMan(s);                                     // so is sand, unless he kicks through it
 
         // ---- landing a leap ----
         if (s.leaping) {
@@ -1190,6 +1194,11 @@ final class World {
             man.handDamp = SWING_DAMP;
             if (!s.swingHit && sweep >= 0.5f) { s.swingHit = true; swordHits(s, nx, ny); }
             if (sweep > 0) {
+                float spin = (s.swingA1 - s.swingA0) / (SWING_TICKS * (1 - SWING_WINDUP));
+                float c = (float) Math.cos(s.swingAngle), sn = (float) Math.sin(s.swingAngle);
+                float tipV = Math.max(-4.5f, Math.min(4.5f, spin * (SWING_REACH + BLADE_LEN)));
+                sand.swipe(nx + c * SWING_REACH, ny + sn * SWING_REACH, nx + c * (SWING_REACH + BLADE_LEN),
+                        ny + sn * (SWING_REACH + BLADE_LEN), -sn * tipV, c * tipV, s.team);
                 if (s.trailN == s.trailX.length) popTrail(s);
                 s.trailX[s.trailN] = nx + (float) Math.cos(s.swingAngle) * (SWING_REACH + BLADE_LEN);
                 s.trailY[s.trailN] = ny + (float) Math.sin(s.swingAngle) * (SWING_REACH + BLADE_LEN);
@@ -2157,6 +2166,7 @@ final class World {
             put(Math.round(a.x), Math.round(a.y), fade | (STEEL & 0xFFFFFF));
             put(Math.round(a.x - ux * 5), Math.round(a.y - uy * 5), fade | 0xFFFFFF);
         }
+        sand.render();
         for (Slime s : slimes) s.render(this);
         for (Bat b : bats) b.render(this);
 

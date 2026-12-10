@@ -62,8 +62,6 @@ final class Bend {
     final World w;
     final Random rnd;
     final ArrayList<Barrier> barriers = new ArrayList<>();
-    final ArrayList<Rock> rocks = new ArrayList<>();
-    final ArrayList<Wave> waves = new ArrayList<>();
     final ArrayList<WaterLine> lines = new ArrayList<>();
     final ArrayList<IceBolt> iceBolts = new ArrayList<>();
     final ArrayList<Fireball> fireballs = new ArrayList<>();
@@ -213,7 +211,8 @@ final class Bend {
         float side = (projX - s.waistX()) * World.T[s.edge][0] + (projY - s.waistY()) * World.T[s.edge][1];
         float sgn = side >= 0 ? 1 : -1;
         float fx = s.body.feetX() + World.T[s.edge][0] * sgn * 7, fy = s.body.feetY() + World.T[s.edge][1] * sgn * 7;
-        raise(s, fx, fy, s.cls == WATER, false);
+        if (s.cls == WATER) raise(s, fx, fy, true, false);
+        else w.sand.column(s, fx, fy, false);              // grains fly up out of the ground and pack into a wall
         s.move = WALL;
         s.moveT = 0;
         s.moveDur = 10;
@@ -297,32 +296,27 @@ final class Bend {
                         nx + fx * 2 + upX * (2 + t * 0.4f), ny + fy * 2 + upY * (2 + t * 0.4f), 0.3f);
                 break;
             case E_ROCK: {
-                Rock r = s.held instanceof Rock ? (Rock) s.held : null;
+                // stomp, tear grains up out of the ground into a boulder, lift it, punch it away
+                Sand.Clump c = s.held instanceof Sand.Clump ? (Sand.Clump) s.held : null;
                 if (t < 6) {
                     setHands(b, nx + fx * 3 + dx * 6, ny + fy * 3 + dy * 6, nx + fx * 1 + dx * 6, ny + fy * 1 + dy * 6, 0.3f);
                     if (t == 5) {
-                        r = new Rock();
-                        r.owner = s;
-                        r.team = s.team;
-                        r.edge = s.edge;
-                        r.x = b.feetX() + fx * 6; r.y = b.feetY() + fy * 6;
-                        r.sx = r.x; r.sy = r.y;
-                        rocks.add(r);
-                        s.held = r;
+                        c = w.sand.clump(s, b.feetX() + fx * 7 + upX * 3, b.feetY() + fy * 7 + upY * 3);
+                        s.held = c;
                         w.dust(s, 6);
                     }
-                } else if (r != null && t < 28) {
-                    // lift it: the rock rises to hover in front of his chest, hands under it
+                } else if (c != null && t < 28) {
                     float k = Math.min(1, (t - 6) / 16f);
                     float e = k * k * (3 - 2 * k);
-                    float hx = nx + fx * 5 + upX * 1, hy = ny + fy * 5 + upY * 1;
-                    float bob = (float) Math.sin(t * 0.4f) * 0.4f;
-                    r.x = r.sx + (hx - r.sx) * e + upX * bob;
-                    r.y = r.sy + (hy - r.sy) * e + upY * bob;
-                    r.rot += 0.08f;
-                    setHands(b, r.x + dx * 2.5f + fx, r.y + dy * 2.5f + fy, r.x + dx * 2.5f - fx, r.y + dy * 2.5f - fy, 0.3f);
-                } else if (r != null && t == 28) {
-                    launchRock(s, r);
+                    float hx = nx + fx * 6 + upX * 1.5f, hy = ny + fy * 6 + upY * 1.5f;
+                    float bob = (float) Math.sin(t * 0.4f) * 0.5f;
+                    c.cx = c.sx + (hx - c.sx) * e + upX * bob;
+                    c.cy = c.sy + (hy - c.sy) * e + upY * bob;
+                    w.sand.gather(c, 4);
+                    setHands(b, c.cx + dx * 3.5f + fx * 1.5f, c.cy + dy * 3.5f + fy * 1.5f,
+                            c.cx + dx * 3.5f - fx * 1.5f, c.cy + dy * 3.5f - fy * 1.5f, 0.3f);
+                } else if (c != null && t == 28) {
+                    w.sand.hurl(c, s.mTX, s.mTY, s.mVX, s.mVY);
                     s.held = null;
                     setHands(b, nx + ax * 9, ny + ay * 9, nx - ax * 3, ny - ay * 3, 0.45f);
                 } else {
@@ -334,7 +328,10 @@ final class Bend {
                 if (t < 8) setHands(b, nx - fx * 3 + dx * 5, ny - fy * 3 + dy * 5, nx - fx * 4 + dx * 4, ny - fy * 4 + dy * 4, 0.3f);
                 else {
                     setHands(b, nx + fx * 8 + dx * 5, ny + fy * 8 + dy * 5, nx + fx * 6 + dx * 6, ny + fy * 6 + dy * 6, 0.35f);
-                    if (t == 8) launchWave(s);
+                    if (t == 8) {
+                        float side = (s.mTX - s.waistX()) * World.T[s.edge][0] + (s.mTY - s.waistY()) * World.T[s.edge][1];
+                        w.sand.wave(s, side >= 0 ? 1 : -1);
+                    }
                 }
                 break;
             case E_SPIKE:
@@ -343,7 +340,7 @@ final class Bend {
                     setHands(b, nx + dx * 6 + fx * 3, ny + dy * 6 + fy * 3, nx + dx * 6 - fx, ny + dy * 6 - fy, 0.45f);
                     if (t == 7) {
                         float[] f = feetOf(s.mRef);
-                        raise(s, f[0], f[1], false, true);
+                        w.sand.column(s, f[0], f[1], true);              // the ground rises under him
                         w.dust(s, 5);
                     }
                 }
@@ -448,7 +445,7 @@ final class Bend {
 
     void cancel(Stick s) {
         s.beamOn = false;
-        if (s.held instanceof Rock) ((Rock) s.held).state = Rock.DROPPING;
+        if (s.held instanceof Sand.Clump) w.sand.drop((Sand.Clump) s.held, 0, 0, 1.5f);
         s.held = null;
         s.move = -1;
         s.body.handLBias = 0;
@@ -660,6 +657,7 @@ final class Bend {
             ex += dx; ey += dy;
             if (ex < 0 || ey < 0 || ex > w.gw - 1 || ey > w.gh - 1) break;
             if (!firing) continue;
+            if (w.sand.solidFor(ex, ey, s.team)) { if (dealDamage) w.sand.hit(ex, ey, s.team, 1); break; }
             if (blockerAt(ex, ey, s.team) != null) { if (dealDamage) blockerAt(ex, ey, s.team).hp -= 0.6f; break; }
             Stick shielded = shieldAt(ex, ey, s.team);
             if (shielded != null) { if (dealDamage) shieldAbsorb(shielded, 0.4f, dx, dy); break; }
@@ -706,6 +704,7 @@ final class Bend {
 
     private void explode(float x, float y, int team, float radius, int dmg, float knock) {
         ring(x, y, radius, team, dmg, knock);
+        w.sand.blast(x, y, radius * 0.45f, 2.4f);
         for (int k = 0; k < 10; k++) {
             World.Particle p = new World.Particle();
             float a = rnd.nextFloat() * 6.28f, v = 0.6f + rnd.nextFloat() * 1.8f;
@@ -774,6 +773,7 @@ final class Bend {
                     w.puffs.add(q);
                 }
                 ring(x, y, 7, World.NO_TEAM, 0, 0);
+                w.sand.blast(x, y, 2.5f, 1.8f);
                 missiles.remove(i);
             }
         }
@@ -977,39 +977,6 @@ final class Bend {
         iceBolts.add(ib);
     }
 
-    private void launchRock(Stick s, Rock r) {
-        float g = 0.12f;
-        r.gx = World.D[s.edge][0] * g; r.gy = World.D[s.edge][1] * g;
-        float dist = (float) Math.hypot(s.mTX - r.x, s.mTY - r.y);
-        float t = Math.max(10, Math.min(40, dist / 4.6f));
-        float tx = s.mTX + s.mVX * t, ty = s.mTY + s.mVY * t;
-        r.vx = (tx - r.x) / t - 0.5f * r.gx * t;
-        r.vy = (ty - r.y) / t - 0.5f * r.gy * t;
-        r.state = Rock.FLYING;
-        r.spin = (rnd.nextBoolean() ? 1 : -1) * 0.25f;
-    }
-
-    private void launchWave(Stick s) {
-        Wave v = new Wave();
-        v.edge = s.edge;
-        float side = (s.mTX - s.waistX()) * World.T[s.edge][0] + (s.mTY - s.waistY()) * World.T[s.edge][1];
-        v.dir = side >= 0 ? 1 : -1;
-        v.x = s.body.feetX() + World.T[s.edge][0] * v.dir * 4;
-        v.y = s.body.feetY() + World.T[s.edge][1] * v.dir * 4;
-        snapToEdge(v);
-        v.team = s.team;
-        waves.add(v);
-    }
-
-    private void snapToEdge(Wave v) {
-        switch (v.edge) {
-            case World.BOTTOM: v.y = w.maxY + 1; break;
-            case World.TOP: v.y = w.minC - 1; break;
-            case World.RIGHT: v.x = w.maxX + 1; break;
-            default: v.x = w.minC - 1;
-        }
-    }
-
     /** Raise a wall (`ice` or stone) on his surface at the point nearest (px, py); `attack` makes it a launching spike. */
     void raise(Stick s, float px, float py, boolean ice, boolean attack) {
         Barrier b = new Barrier();
@@ -1151,6 +1118,7 @@ final class Bend {
             bolt.forks.add(new float[][]{fxs, fys});
         }
         bolts.add(bolt);
+        w.sand.blast(tx, ty, 2.5f, 2f);
         if (wall != null) wall.hp -= 8;
         else hitAt(s.team, tx, ty, 6, DMG_BOLT, (tx - hx) / Math.max(1, len) * 2.5f, (ty - hy) / Math.max(1, len) * 2.5f);
         for (int k = 0; k < 8; k++) {
@@ -1214,6 +1182,7 @@ final class Bend {
 
     /** Called by World for every arrow, star, bullet and flame: stopped by a wall? Chips it. */
     boolean blocks(float x, float y, int team, float wallDamage) {
+        if (w.sand.hit(x, y, team, wallDamage)) return true;              // knocks grains loose
         Barrier b = blockerAt(x, y, team);
         if (b != null) { b.hp -= wallDamage; return true; }
         Stick sh = shieldAt(x, y, team);
@@ -1227,8 +1196,6 @@ final class Bend {
     // ============================================================ simulation
     void tick() {
         tickBarriers();
-        tickRocks();
-        tickWaves();
         tickLines();
         tickIceBolts();
         tickFireballs();
@@ -1331,109 +1298,6 @@ final class Bend {
                     p.life = 30 + rnd.nextInt(25);
                     w.parts.add(p);
                 }
-            }
-        }
-    }
-
-    private void tickRocks() {
-        for (int i = rocks.size() - 1; i >= 0; i--) {
-            Rock r = rocks.get(i);
-            r.t++;
-            if (r.state == Rock.HELD) {
-                if (r.owner == null || r.owner.dead || r.owner.held != r) r.state = Rock.DROPPING;
-                continue;
-            }
-            if (r.state == Rock.DROPPING) {
-                r.vx += World.D[r.edge][0] * 0.15f; r.vy += World.D[r.edge][1] * 0.15f;
-            } else {
-                r.vx += r.gx; r.vy += r.gy;
-            }
-            r.rot += r.spin;
-            float ox = r.x, oy = r.y;
-            boolean hit = false;
-            for (int step = 0; step < 2 && !hit; step++) {
-                r.x += r.vx * 0.5f; r.y += r.vy * 0.5f;
-                if (r.state == Rock.FLYING && hitAt(r.team, r.x, r.y, 4.5f, DMG_ROCK, r.vx * 0.35f, r.vy * 0.35f)) hit = true;
-                else if (blocks(r.x, r.y, r.team, 4)) hit = true;
-            }
-            if (!hit && (r.x < 0 || r.x > w.gw - 1 || r.y < 0 || r.y > w.gh - 1 || r.t > 400)) hit = true;
-            if (hit) {
-                r.x = World.clampF(r.x, 0, w.gw - 1); r.y = World.clampF(r.y, 0, w.gh - 1);
-                crumble(r.x, r.y, r.edge, 10);
-                rocks.remove(i);
-            }
-        }
-    }
-
-    private void crumble(float x, float y, int edge, int n) {
-        for (int k = 0; k < n; k++) {
-            World.Particle p = new World.Particle();
-            p.x = x; p.y = y;
-            p.vx = (rnd.nextFloat() - 0.5f) * 3; p.vy = (rnd.nextFloat() - 0.5f) * 3;
-            p.gx = World.D[edge][0] * 0.14f; p.gy = World.D[edge][1] * 0.14f;
-            p.color = k % 4 == 0 ? 0xFFB8BCC4 : ROCK[2 + rnd.nextInt(4)];
-            p.life = 25 + rnd.nextInt(25);
-            w.parts.add(p);
-        }
-    }
-
-    private void tickWaves() {
-        for (int i = waves.size() - 1; i >= 0; i--) {
-            Wave v = waves.get(i);
-            v.t++;
-            float tx = World.T[v.edge][0] * v.dir, ty = World.T[v.edge][1] * v.dir;
-            float upX = -World.D[v.edge][0], upY = -World.D[v.edge][1];
-            v.x += tx * v.speed; v.y += ty * v.speed;
-            float amp = v.amp();
-            boolean end = v.t >= v.life || v.x < w.minC || v.x > w.maxX + 1.01f || v.y < w.minC - 1.01f || v.y > w.maxY + 1.01f;
-            // crashing into a wall standing on the same surface
-            for (Barrier b : barriers) {
-                if (b.dead || b.edge != v.edge || b.team == v.team) continue;
-                float u = (b.bx - v.x) * tx + (b.by - v.y) * ty;
-                if (u > -1 && u < b.halfW + 2) { b.hp -= 4; end = true; }
-            }
-            if (!end) {
-                for (Stick o : w.men) {
-                    if (o.dead || o.team == v.team || v.hit.contains(o)) continue;
-                    for (int j = 0; j < StickBody.N; j++) {
-                        float rx = o.body.x[j] - v.x, ry = o.body.y[j] - v.y;
-                        float u = rx * tx + ry * ty, h = rx * upX + ry * upY;
-                        if (u > -4 && u < 5 && h > -1 && h < amp + 3) {
-                            v.hit.add(o);
-                            o.attached = false;
-                            o.body.airborne = StickBody.AIRBORNE_GRACE;
-                            w.hurtMan(o, upX * 2.6f + tx * 1.2f, upY * 2.6f + ty * 1.2f, DMG_WAVE, false, true);
-                            break;
-                        }
-                    }
-                }
-                for (Slime sl : w.slimes) {
-                    if (v.hit.contains(sl) || sl.floor != v.edge) continue;
-                    float u = (sl.x - v.x) * tx + (sl.y - v.y) * ty;
-                    if (u > -3 && u < 4) { v.hit.add(sl); sl.hit(DMG_WAVE, tx * 0.5f + upX, ty * 0.5f + upY); }
-                }
-                // sand thrown off the crest
-                if (rnd.nextFloat() < 0.8f) {
-                    World.Particle p = new World.Particle();
-                    p.x = v.x + upX * amp; p.y = v.y + upY * amp;
-                    p.vx = -tx * (0.4f + rnd.nextFloat()) + upX * (0.5f + rnd.nextFloat() * 0.8f);
-                    p.vy = -ty * (0.4f + rnd.nextFloat()) + upY * (0.5f + rnd.nextFloat() * 0.8f);
-                    p.gx = -upX * 0.12f; p.gy = -upY * 0.12f;
-                    p.color = SAND[2 + rnd.nextInt(3)];
-                    p.life = 18 + rnd.nextInt(12);
-                    w.parts.add(p);
-                }
-            } else {
-                for (int k = 0; k < 10; k++) {
-                    World.Particle p = new World.Particle();
-                    p.x = v.x + upX * rnd.nextFloat() * 4; p.y = v.y + upY * rnd.nextFloat() * 4;
-                    p.vx = (rnd.nextFloat() - 0.5f) * 2 + upX; p.vy = (rnd.nextFloat() - 0.5f) * 2 + upY;
-                    p.gx = -upX * 0.12f; p.gy = -upY * 0.12f;
-                    p.color = SAND[1 + rnd.nextInt(4)];
-                    p.life = 20 + rnd.nextInt(15);
-                    w.parts.add(p);
-                }
-                waves.remove(i);
             }
         }
     }
@@ -1542,6 +1406,7 @@ final class Bend {
             w.puffs.add(p);
             if (!hit && (f.x < 0 || f.x > w.gw - 1 || f.y < 0 || f.y > w.gh - 1 || --f.life <= 0)) hit = true;
             if (hit) {
+                w.sand.blast(World.clampF(f.x, 0, w.gw - 1), World.clampF(f.y, 0, w.gh - 1), 2, 1.5f);
                 for (int k = 0; k < 12; k++) {
                     World.Puff q = new World.Puff();
                     float a = rnd.nextFloat() * 6.28f, v = 0.5f + rnd.nextFloat() * 1.2f;
@@ -1564,8 +1429,6 @@ final class Bend {
         // walls: one dark outline round them all, then the crystal and stone
         for (Barrier b : barriers) drawBarrier(b, true);
         for (Barrier b : barriers) drawBarrier(b, false);
-        for (Wave v : waves) drawWave(v);
-        for (Rock r : rocks) drawRock(r);
         for (WaterLine l : lines) drawLine(l);
         for (IceBolt ib : iceBolts) drawIceBolt(ib);
         for (Fireball f : fireballs) drawFireball(f);
@@ -1667,63 +1530,6 @@ final class Bend {
                 if (edge) out[y * N + x] = -2;
             }
         return out;
-    }
-
-    private void drawWave(Wave v) {
-        float tx = World.T[v.edge][0] * v.dir, ty = World.T[v.edge][1] * v.dir;
-        float upX = -World.D[v.edge][0], upY = -World.D[v.edge][1];
-        float amp = v.amp();
-        for (int o = -15; o <= 10; o++) {
-            float sig = o > 0 ? 3f : 5.5f;                      // steep front, long back
-            float h = amp * (float) Math.exp(-(o * o) / (2 * sig * sig));
-            int hi = Math.round(h);
-            if (hi <= 0) continue;
-            for (int k = 0; k <= hi; k++) {
-                float f = k / (float) hi;
-                int c = k == hi ? SAND[4] : f > 0.7f ? SAND[3] : f > 0.35f ? SAND[2] : SAND[1];
-                if (k == 0) c = SAND[0];
-                w.put(Math.round(v.x + tx * o + upX * k), Math.round(v.y + ty * o + upY * k), c);
-            }
-            // a dark rim above the crest line
-            w.put(Math.round(v.x + tx * o + upX * (hi + 1)), Math.round(v.y + ty * o + upY * (hi + 1)), 0xFF4A3520);
-        }
-    }
-
-    private void drawRock(Rock r) {
-        int q = ((int) Math.floor(r.rot / (Math.PI / 2)) % 4 + 4) % 4;
-        int cx = Math.round(r.x), cy = Math.round(r.y);
-        for (int y = -4; y <= 4; y++)
-            for (int x = -4; x <= 4; x++) {
-                int t = ROCK_SPRITE[(y + 4) * 9 + (x + 4)];
-                if (t < 0) continue;
-                int rx = x, ry = y;
-                for (int k = 0; k < q; k++) { int tmp = rx; rx = -ry; ry = tmp; }
-                w.put(cx + rx, cy + ry, t == 0 ? ROCK_OUT : ROCK[t]);
-            }
-    }
-
-    /** A 9x9 lumpy boulder: shaded by its normal against the key light, a crack or two, a dark outline. */
-    static final int[] ROCK_SPRITE = buildRock();
-
-    private static int[] buildRock() {
-        int[] o = new int[81];
-        for (int y = -4; y <= 4; y++)
-            for (int x = -4; x <= 4; x++) {
-                double ang = Math.atan2(y, x);
-                float rim = 3.3f + 0.35f * (float) Math.sin(ang * 3 + 0.7) + 0.2f * (float) Math.sin(ang * 5);  // lumpy
-                float r = (float) Math.hypot(x, y * 1.08);
-                int i = (y + 4) * 9 + (x + 4);
-                if (r > rim + 0.8f) { o[i] = -1; continue; }
-                if (r > rim) { o[i] = 0; continue; }
-                float k = r / (rim + 0.3f);
-                float nz = (float) Math.sqrt(Math.max(0, 1 - k * k));
-                float[] n = norm(x / (rim + 0.3f), y / (rim + 0.3f), nz);
-                float lit = Math.max(0, dot(n, KEY));
-                o[i] = lit < 0.25f ? 1 : lit < 0.48f ? 2 : lit < 0.7f ? 3 : lit < 0.88f ? 4 : 5;
-                if ((x == 1 && y == 0) || (x == 0 && y == 1) || (x == -2 && y == 2) || (x == 2 && y == -1))
-                    o[i] = Math.max(1, o[i] - 1);                                  // cracks
-            }
-        return o;
     }
 
     /** The water whip: a dark edge, a body thinning toward the tail, a bright core and foam running along it. */
@@ -1886,21 +1692,6 @@ final class Bend {
             float v = -(rx * World.D[edge][0] + ry * World.D[edge][1]);
             return v >= -0.5f && v <= h && Math.abs(u) <= halfWidthAt(v);
         }
-    }
-
-    static final class Rock {
-        static final int HELD = 0, FLYING = 1, DROPPING = 2;
-        float x, y, sx, sy, vx, vy, gx, gy, rot, spin;
-        int state = HELD, team, edge, t;
-        Stick owner;
-    }
-
-    static final class Wave {
-        float x, y, speed = 2.1f;
-        int edge, dir, team, t, life = 60;
-        final HashSet<Object> hit = new HashSet<>();
-
-        float amp() { return 9f * Math.min(1, t / 8f) * Math.min(1, (life - t) / 10f); }
     }
 
     static final class WaterLine {
