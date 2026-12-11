@@ -12,6 +12,7 @@ public class PlayerTest {
         w.setTeam(0, 0); w.setTeam(1, 1);
         w.setClass(0, cls);
         w.setLoadout(0, melee, ranged);
+        w.setLoadout(1, Stick.MELEE_NONE, Stick.RANGED_NONE);   // a training dummy: nothing knocks the player off his checks
         w.setManCount(2);
         w.spawnMult = 0;
         w.respawnTicks = 100;
