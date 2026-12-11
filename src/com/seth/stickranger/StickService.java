@@ -152,7 +152,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         world.timeScale = Math.max(0, Math.min(10, prefs.getInt(KEY_SPEED, 10))) / 10f;
         for (int e = 0; e < 4; e++) world.setEdge(e, prefs.getInt(KEY_EDGE + e, 1) != 0);
         world.stayPut = prefs.getInt(KEY_STAYPUT, 1) != 0;
-        world.setTerrain(Math.max(0, Math.min(2, prefs.getInt(KEY_TERRAIN, Terrain.SOME))), prefs.getInt(KEY_TOUGH, 0) != 0);
+        world.setTerrain(Math.max(0, Math.min(Level.FIRST+Level.ALL.length-1, prefs.getInt(KEY_TERRAIN, Terrain.SOME))), prefs.getInt(KEY_TOUGH, 0) != 0);
         world.grabSize = Math.max(0, Math.min(GRAB_MAX, prefs.getInt(KEY_GRAB, GRAB_DEFAULT)));
         world.round.skipHint = "TAP";
         world.round.setRules(prefs.getInt(KEY_RULE, Round.FREE), prefs.getInt(KEY_KOS, 3), prefs.getInt(KEY_ROUND_MIN, 3));
