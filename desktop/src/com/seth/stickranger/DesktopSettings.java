@@ -38,10 +38,11 @@ import javax.swing.WindowConstants;
 final class DesktopSettings {
     static final String[] TEAM_NAMES = {"Yellow", "Red", "Blue", "Green"};
     static final String[] CLASS_NAMES = {"Weapons", "Waterbender", "Earthbender", "Firebender", "Tech"};
-    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff"};
-    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF};
-    static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Exploding shuriken", "Flames", "Machine gun"};
-    static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_BOMBSTAR, Stick.RANGED_FLAME, Stick.RANGED_GUN};
+    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff", "None (fists)"};
+    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF, Stick.MELEE_NONE};
+    static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Exploding shuriken", "Flames", "Machine gun", "None"};
+    static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_BOMBSTAR, Stick.RANGED_FLAME, Stick.RANGED_GUN,
+            Stick.RANGED_NONE};
 
     private final Desktop d;
     private final Desktop.Prefs prefs;
@@ -57,6 +58,8 @@ final class DesktopSettings {
     private JScrollPane scroll;
     private final ArrayList<JPanel> slotPanels = new ArrayList<>();
     private final ArrayList<JComboBox<String>[]> weaponBoxes = new ArrayList<>();
+    private final ArrayList<JCheckBox> controlBoxes = new ArrayList<>();
+    private DesktopStats stats;
 
     DesktopSettings(Desktop d) {
         this.d = d;
@@ -106,7 +109,7 @@ final class DesktopSettings {
             set(Desktop.KEY_COUNT, v);
             refreshSlots();
         });
-        slider(world, 1, "Enemy spawn rate", 0, 20, prefs.get(Desktop.KEY_SPAWN, 1),
+        slider(world, 1, "Enemy spawn rate", 0, 50, prefs.get(Desktop.KEY_SPAWN, 1),
                 v -> v == 0 ? "None" : v + "×", v -> set(Desktop.KEY_SPAWN, v));
         slider(world, 2, "Respawn", 0, Desktop.RESPAWN_SECONDS.length - 1,
                 prefs.get(Desktop.KEY_RESPAWN, Desktop.RESPAWN_DEFAULT),
@@ -114,10 +117,12 @@ final class DesktopSettings {
                 v -> set(Desktop.KEY_RESPAWN, v));
         slider(world, 3, "Stickman vs stickman damage", 1, 20, prefs.get(Desktop.KEY_PVP, Desktop.PVP_DEFAULT_PCT) / 5,
                 v -> v * 5 + "%", v -> set(Desktop.KEY_PVP, v * 5));
+        slider(world, 4, "Max enemies at once", 1, 100, prefs.get(Desktop.KEY_MAX_ENEMIES, 8),
+                v -> String.valueOf(v), v -> set(Desktop.KEY_MAX_ENEMIES, v));
         JCheckBox levels = new JCheckBox("Level ups: kills make them stronger (level shown by the health bar)",
                 prefs.get(Desktop.KEY_LEVELS, 0) != 0);
         levels.addActionListener(e -> set(Desktop.KEY_LEVELS, levels.isSelected() ? 1 : 0));
-        world.add(levels, full(4));
+        world.add(levels, full(5));
         add(root, world);
 
         // ---- stickmen ----
@@ -143,6 +148,9 @@ final class DesktopSettings {
                 prefs.get(Desktop.KEY_LIGHT, 0) != 0);
         light.addActionListener(e -> set(Desktop.KEY_LIGHT, light.isSelected() ? 1 : 0));
         opts.add(light, full(0));
+        JCheckBox darkBox = new JCheckBox("Dark mode", Desktop.dark);
+        darkBox.addActionListener(e -> d.setDark(darkBox.isSelected()));
+        opts.add(darkBox, full(2));
         final File startup = startupFile();
         String app = System.getProperty("jpackage.app-path");
         JCheckBox login = new JCheckBox("Start when I sign in to Windows", startup != null && startup.exists());
@@ -169,6 +177,9 @@ final class DesktopSettings {
                 + "it's a rare upgrade, like an extra arrow, star, bullet or flame per shot.\n"
                 + "• Benders replace both weapons: water whips and ice, boulders and sand waves, fireballs and "
                 + "lightning, or plasma, missiles, lasers and a jetpack.\n"
+                + "• Tick \"Control him\" on a stickman to play as him: WASD (or arrows) to walk, the key pointing away from his wall to jump "
+                + "(again in the air for a double jump), J to attack, K for his special (benders: a move picked by the direction you hold).\n"
+                + "• The Stats tab shows levels, damage, kills and deaths, the level-up boons, and graphs you can open and close.\n"
                 + "• Settings live in your own profile (%APPDATA%\\StickRanger), so no admin rights are needed.");
         t.setEditable(false);
         t.setLineWrap(true);
@@ -184,8 +195,17 @@ final class DesktopSettings {
         scroll.setBorder(null);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
         scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        frame.getContentPane().add(scroll, BorderLayout.CENTER);
-        frame.setSize(480, 760);
+        stats = new DesktopStats(d);
+        javax.swing.JTabbedPane tabs = new javax.swing.JTabbedPane();
+        tabs.addTab("Settings", scroll);
+        tabs.addTab("Stats", stats.panel());
+        tabs.addChangeListener(e -> stats.setShowing(tabs.getSelectedIndex() == 1));
+        frame.getContentPane().add(tabs, BorderLayout.CENTER);
+        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { stats.setShowing(false); }
+            @Override public void windowActivated(java.awt.event.WindowEvent e) { stats.setShowing(tabs.getSelectedIndex() == 1); }
+        });
+        frame.setSize(660, 820);
         frame.setLocationRelativeTo(null);
     }
 
@@ -202,6 +222,13 @@ final class DesktopSettings {
         frame.setState(JFrame.NORMAL);
         frame.toFront();
         frame.requestFocus();
+    }
+
+    /** Dark mode switched: repaint everything in the new look. */
+    void retheme() {
+        javax.swing.SwingUtilities.updateComponentTreeUI(frame);
+        stats.retheme();
+        frame.repaint();
     }
 
     void refreshMode() {
@@ -250,6 +277,17 @@ final class DesktopSettings {
         row(p, 1, "Class", cls);
         row(p, 2, "Melee", melee);
         row(p, 3, "Ranged", ranged);
+        JCheckBox ctl = new JCheckBox("Control him: WASD move and jump, J attack, K special",
+                prefs.get(Desktop.KEY_CONTROL, -1) == slot);
+        ctl.setToolTipText("<html>W/A/S/D (or the arrow keys) walk; the key pointing away from his wall jumps, press it again in the air to double jump.<br>"
+                + "J swings or punches the way you're holding. K fires his ranged weapon (hold it), or for benders a move picked by direction.<br>"
+                + "On the desktop the keys work whatever window you're in, so switch this off to type normally.</html>");
+        ctl.addActionListener(e -> {
+            set(Desktop.KEY_CONTROL, ctl.isSelected() ? slot : -1);
+            for (int i = 0; i < controlBoxes.size(); i++) if (i != slot) controlBoxes.get(i).setSelected(false);
+        });
+        controlBoxes.add(ctl);
+        p.add(ctl, full(4));
         slotPanels.add(p);
         weaponBoxes.add(new JComboBox[]{cls, melee, ranged, team});
         return p;
@@ -268,6 +306,7 @@ final class DesktopSettings {
             b[1].setEnabled(on && weapons);
             b[2].setEnabled(on && weapons);
             for (Component c : slotPanels.get(i).getComponents()) if (c instanceof JLabel) c.setEnabled(on);
+            if (i < controlBoxes.size()) controlBoxes.get(i).setEnabled(on);
         }
     }
 

@@ -84,7 +84,7 @@ final class World {
 
     // staff: a light bonk up close, and a heal cast for his team
     static final float STAFF_LEN = 10;
-    static final int DMG_STAFF = 3;
+    static final int DMG_STAFF = 3, DMG_PUNCH = 2;
     static final int HEAL_CD = 125;                 // 2.5 s between casts
     static final int CAST_TICKS = 18, CAST_RELEASE = 10;
     static final float HEAL_RANGE = 80, HEAL_AMOUNT = 4, HEAL_SELF = 1.5f;
@@ -114,7 +114,8 @@ final class World {
     // accelerometer, in g units, screen coords (y down)
     float gX = 0, gY = 1;
 
-    int spawnMult = 1;       // 1..20
+    int spawnMult = 1;       // 0..50
+    int maxEnemies = 8;      // slimes and bats on screen at once, 1..100
     int wantedMen = 1;       // 1..4
     int respawnTicks = 250;  // 0 = no respawning
     float pvpMult = 0.1f;    // damage multiplier when a stickman hits a stickman
@@ -212,6 +213,7 @@ final class World {
         while (men.size() < wantedMen) {
             Stick s = new Stick();
             s.slot = men.size();
+            s.controlled = s.slot == controlledSlot;
             float x = gw * (0.2f + 0.6f * ((s.slot * 0.37f + rnd.nextFloat() * 0.2f) % 1f));
             spawnMan(s, x, maxY, BOTTOM);
             men.add(s);
@@ -267,8 +269,8 @@ final class World {
     float ggX() { return Math.hypot(gX, gY) < 0.25 ? 0 : gX; }
     float ggY() { return Math.hypot(gX, gY) < 0.25 ? 0.6f : gY; }
 
-    int maxSlimes() { return Math.min(12, 2 + spawnMult / 2); }
-    int maxBats() { return Math.min(6, 1 + spawnMult / 4); }
+    int maxSlimes() { return Math.min(maxEnemies - bats.size(), Math.max(1, Math.round(maxEnemies * 0.7f))); }
+    int maxBats() { return Math.min(maxEnemies - slimes.size(), Math.max(1, Math.round(maxEnemies * 0.35f))); }
 
     // ================= tick =================
     void tick() {
@@ -289,6 +291,7 @@ final class World {
 
         for (Stick s : men) tickMan(s);
         src = null;
+        if (clock % 50 == 0) for (Stick s : men) sampleStats(s);
         bend.tick();
         sand.tick();
         src = null;
@@ -366,7 +369,7 @@ final class World {
             s.rangedCd = Math.max(s.rangedCd, 2);
             s.healCd = Math.max(s.healCd, 2);
         }
-        if (upright && !legsOut) {
+        if (upright && !legsOut && !s.controlled) {
             tryDodge(s);
             upright = !s.leaping && s.rollT <= 0;
         }
@@ -378,7 +381,19 @@ final class World {
         float tX = 0, tY = 0, tVX = 0, tVY = 0;
         float foeDist = foe == null ? Float.MAX_VALUE
                 : (float) Math.hypot(foe.waistX() - s.waistX(), foe.waistY() - s.waistY());
-        if (upright) {
+        if (s.controlled && man.dragJoint < 0 && !torsoOut) {
+            // the player's stickman: keys instead of a mind
+            boolean walk = playerControl(s, upright, legsOut, foe);
+            if (s.usingRanged && (s.inSpecial || s.rangedTick >= 0)) {
+                aim = true;
+                tX = s.playerTX; tY = s.playerTY;
+            }
+            if (walk && upright && !s.leaping && !legsOut) {
+                fwdX = T[s.edge][0] * s.dir;
+                fwdY = T[s.edge][1] * s.dir;
+            }
+            if (aim && s.rangedTick < 0 && s.rangedCd <= 0 && !s.armROut()) s.rangedTick = 0;
+        } else if (upright) {
             boolean walk = true;
             Slime slime = nearestSlime(s);
             Bat bat = nearestBat(s);
@@ -446,7 +461,7 @@ final class World {
                 } else {
                     s.dir = perimDiff(me, perim(slime.floor, slime.x, slime.y)) >= 0 ? 1 : -1;
                 }
-            } else if (bat != null) {
+            } else if (bat != null && s.hasRanged()) {
                 s.usingRanged = true;
                 walk = false;
                 aim = true;
@@ -463,6 +478,10 @@ final class World {
                     s.dir = foeDiff >= 0 ? 1 : -1;
                     s.running = Math.abs(foeDiff) > 22;
                 }
+            } else if (foe != null && !s.hasRanged()) {
+                s.usingRanged = false;                         // nothing to shoot with: go and get him
+                if (foeReachable) { s.dir = foeDiff >= 0 ? 1 : -1; s.running = Math.abs(foeDiff) > 22; }
+                else walk = patrol(s);
             } else if (foe != null) {
                 s.usingRanged = true;                          // too far: shoot at him
                 walk = false;
@@ -509,6 +528,7 @@ final class World {
         }
 
         boolean hovering = s.hoverT > 0 && man.dragJoint < 0;
+        if (s.controlled && aim) faceToward(s, tX, tY);
         if (s.cls == Stick.CLASS_NONE) updateWeapon(s, upright || s.leaping, aim, tX, tY, tVX, tVY, dx, dy);
         else {
             bend.update(s, upright || s.leaping || hovering);
@@ -606,7 +626,7 @@ final class World {
 
     /** Cautious ranged fighters keep their distance instead of closing in. */
     boolean isKiter(Stick s) {
-        return s.cls == Stick.CLASS_NONE && s.caution > 0.5f && s.aggro < 0.75f && s.ranged != Stick.RANGED_FLAME;
+        return s.cls == Stick.CLASS_NONE && s.caution > 0.5f && s.aggro < 0.75f && s.ranged != Stick.RANGED_FLAME && s.hasRanged();
     }
 
     /** Room left along his surface in the direction he's facing. */
@@ -666,6 +686,7 @@ final class World {
 
     /** Idle life when there's nothing to fight: look around, stretch, wave, sit, and eventually nod off. */
     void updateMind(Stick s, boolean anyEnemy) {
+        if (s.controlled) anyEnemy = true;               // the player's stickman never nods off
         if (s.flinchT > 0) s.flinchT--;
         if (s.staggerT > 0) s.staggerT--;
         if (anyEnemy) {
@@ -1306,14 +1327,17 @@ final class World {
             if (sweep > 0) {
                 float spin = (s.swingA1 - s.swingA0) / (SWING_TICKS * (1 - SWING_WINDUP));
                 float c = (float) Math.cos(s.swingAngle), sn = (float) Math.sin(s.swingAngle);
-                float blade = BLADE_LEN * s.mLen;
+                float blade = s.melee == Stick.MELEE_NONE && s.cls == Stick.CLASS_NONE ? 1.5f : BLADE_LEN * s.mLen;
                 float tipV = Math.max(-4.5f, Math.min(4.5f, spin * (SWING_REACH + blade)));
                 sand.swipe(nx + c * SWING_REACH, ny + sn * SWING_REACH, nx + c * (SWING_REACH + blade),
                         ny + sn * (SWING_REACH + blade), -sn * tipV, c * tipV, s.team);
                 if (s.trailN == s.trailX.length) popTrail(s);
-                s.trailX[s.trailN] = nx + (float) Math.cos(s.swingAngle) * (SWING_REACH + blade);
-                s.trailY[s.trailN] = ny + (float) Math.sin(s.swingAngle) * (SWING_REACH + blade);
-                s.trailN++;
+                if (blade < 2) s.trailN = 0;                     // a punch leaves no blade trail
+                else s.trailX[s.trailN] = nx + (float) Math.cos(s.swingAngle) * (SWING_REACH + blade);
+                if (blade >= 2) {
+                    s.trailY[s.trailN] = ny + (float) Math.sin(s.swingAngle) * (SWING_REACH + blade);
+                    s.trailN++;
+                }
             }
             if (++s.swingTick > SWING_TICKS) s.swingTick = -1;
             return;
@@ -1418,8 +1442,9 @@ final class World {
         float mid = s.swingA0 + (s.swingA1 - s.swingA0) * 0.5f;
         float ax = (float) Math.cos(mid), ay = (float) Math.sin(mid);
         boolean staff = s.melee == Stick.MELEE_STAFF && s.cls == Stick.CLASS_NONE;
-        float reach = SWING_REACH + (staff ? STAFF_LEN : BLADE_LEN * s.mLen) + 3;
-        int dmg = staff ? DMG_STAFF : DMG_SWORD;
+        boolean fists = s.melee == Stick.MELEE_NONE && s.cls == Stick.CLASS_NONE;
+        float reach = SWING_REACH + (staff ? STAFF_LEN : fists ? 1 : BLADE_LEN * s.mLen) + 3;
+        int dmg = staff ? DMG_STAFF : fists ? DMG_PUNCH : DMG_SWORD;
         for (Slime sl : slimes) {
             float rx = sl.cx() - nx, ry = sl.cy() - ny;
             float d = (float) Math.hypot(rx, ry);
@@ -1488,6 +1513,8 @@ final class World {
         s.body.py[StickBody.HEAD] -= s.flinchY * 0.8f;
         if (s.act != Stick.ACT_NONE && s.act != Stick.ACT_CELEBRATE) wake(s);
         s.hp -= dmg;
+        s.dmgTaken += dmg;
+        if (src != null && src != s && src.team != s.team) src.dmgDealt += dmg;
         s.barTimer = Stick.BAR_TICKS;
         s.hurtFlash = 8;
         if (s.hp <= 0) die(s);
@@ -1508,8 +1535,12 @@ final class World {
     /** He falls apart: every bone becomes its own little rigid stick, flung outward. */
     void die(Stick s) {
         s.clearStuns();
-        if (levelsOn && s.lastBy != null && s.lastBy != s && s.lastBy.team != s.team
-                && clock - s.lastByClock < 250 && men.contains(s.lastBy)) levelUp(s.lastBy);
+        s.deaths++;
+        if (s.lastBy != null && s.lastBy != s && s.lastBy.team != s.team
+                && clock - s.lastByClock < 250 && men.contains(s.lastBy)) {
+            s.lastBy.kills++;
+            if (levelsOn) levelUp(s.lastBy);
+        }
         s.lastBy = null;
         s.hp = 0;
         s.dead = true;
@@ -1784,6 +1815,112 @@ final class World {
             }
             if (st.explodes && !st.stuck && --st.life <= 0) { shatter(st); stars.remove(i); }
         }
+    }
+
+    // ================= the player's stickman =================
+    /** Only one stickman at a time is the player's (slot, or -1 for none). */
+    void setControlled(int slot) {
+        for (Stick s : men) {
+            boolean on = s.slot == slot;
+            if (s.controlled && !on) { s.inLeft = s.inRight = s.inUp = s.inDown = s.inAttack = s.inSpecial = false; }
+            s.controlled = on;
+            if (on) { s.act = Stick.ACT_NONE; s.topLock = false; }
+        }
+        controlledSlot = slot;
+    }
+
+    int controlledSlot = -1;
+
+    /**
+     * Smash-style keys. The arrows (WASD) are screen directions: along his
+     * surface they walk, away from it they jump (again in the air for a double
+     * jump with a flip). J attacks: a swing aimed the way you're holding (or the
+     * way he faces). K is the special: his ranged weapon, held to keep firing,
+     * or for benders a move picked by direction (neutral, side, up, down).
+     * Returns whether he should walk this tick.
+     */
+    boolean playerControl(Stick s, boolean upright, boolean legsOut, Stick foe) {
+        StickBody b = s.body;
+        float ix = (s.inRight ? 1 : 0) - (s.inLeft ? 1 : 0), iy = (s.inDown ? 1 : 0) - (s.inUp ? 1 : 0);
+        int e = s.attached ? s.edge : BOTTOM;
+        float upX = -D[e][0], upY = -D[e][1], tx = T[e][0], ty = T[e][1];
+        float along = ix * tx + iy * ty, away = ix * upX + iy * upY;
+        boolean awayNow = away > 0.5f, jump = awayNow && !s.prevAway;
+        boolean attack = s.inAttack && !s.prevAttack, special = s.inSpecial && !s.prevSpecial;
+        s.prevAway = awayNow;
+        s.prevAttack = s.inAttack;
+        s.prevSpecial = s.inSpecial;
+        if (s.playerCdJ > 0) s.playerCdJ--;
+        if (s.playerCdK > 0) s.playerCdK--;
+        s.act = Stick.ACT_NONE;
+        s.running = true;
+        boolean walk = false;
+        if (upright) {
+            s.usedDoubleJump = false;
+            if (Math.abs(along) > 0.5f) { s.dir = along > 0 ? 1 : -1; walk = true; }
+            if (jump && !legsOut) {
+                jumpAlong(s, along * 22, 17, 0);
+                walk = false;
+            }
+        } else if (s.leaping || !s.attached) {
+            // a little air control, and one double jump with a flip
+            if (Math.abs(ix) > 0 || Math.abs(iy) > 0) b.impulse(ix * 0.05f, iy * 0.03f);
+            if (Math.abs(along) > 0.5f) s.dir = along > 0 ? 1 : -1;
+            if (jump && !s.usedDoubleJump && !legsOut && s.attached == false) {
+                s.usedDoubleJump = true;
+                b.impulse(upX * 2.4f - (b.x[StickBody.WAIST] - b.px[StickBody.WAIST]) * 0.5f + tx * along * 1.2f,
+                        upY * 2.4f - (b.y[StickBody.WAIST] - b.py[StickBody.WAIST]) * 0.5f + ty * along * 1.2f);
+                recordGhost(s);
+                dust(s, 4);
+            }
+        }
+        // where he's aiming: the way you're holding, or the way he faces
+        float ax = ix, ay = iy;
+        if (ax == 0 && ay == 0) { ax = tx * s.dir; ay = ty * s.dir; }
+        float al = (float) Math.hypot(ax, ay);
+        ax /= al; ay /= al;
+        float nx = s.neckX(), ny = s.neckY();
+        s.playerTX = nx + ax * 60; s.playerTY = ny + ay * 60;
+        if (s.cls == Stick.CLASS_NONE) {
+            if (attack && !s.armROut() && s.swingTick < 0 && s.castTick < 0 && s.swingCd <= 0) {
+                s.usingRanged = false;
+                s.rangedTick = -1;
+                if (s.melee == Stick.MELEE_STAFF && away < -0.5f && s.healCd <= 0) {
+                    s.castTick = 0;                                  // down + attack with the staff: heal
+                    Stick t = pickHealTarget(s);
+                    s.healTarget = t != null ? t : s;
+                } else startSwing(s, nx + ax * 10, ny + ay * 10);
+            }
+            if (s.inSpecial && s.hasRanged() && s.swingTick < 0 && s.castTick < 0) s.usingRanged = true;
+            else if (s.rangedTick < 0) s.usingRanged = false;
+        } else if ((attack || special) && s.move < 0) {
+            int dirKey = away > 0.5f ? 2 : away < -0.5f ? 3 : Math.abs(along) > 0.5f ? 1 : 0;
+            Object ref = playerTarget(s, ax, ay, nx, ny);
+            if (attack && s.playerCdJ <= 0) { if (bend.playerMove(s, false, dirKey, ref)) s.playerCdJ = 12; }
+            else if (special && s.playerCdK <= 0) { if (bend.playerMove(s, true, dirKey, ref)) s.playerCdK = 30; }
+        }
+        return walk;
+    }
+
+    /** What a bender's move should go for: the nearest enemy roughly the way he's aiming, or a spot that way. */
+    Object playerTarget(Stick s, float ax, float ay, float nx, float ny) {
+        Object best = null;
+        float bd = 170;
+        for (Stick o : men) {
+            if (o.dead || o.team == s.team) continue;
+            float rx = o.waistX() - nx, ry = o.waistY() - ny, d = (float) Math.hypot(rx, ry);
+            if (d < bd && (rx * ax + ry * ay) > d * 0.3f) { bd = d; best = o; }
+        }
+        for (Slime sl : slimes) {
+            float rx = sl.cx() - nx, ry = sl.cy() - ny, d = (float) Math.hypot(rx, ry);
+            if (d < bd && (rx * ax + ry * ay) > d * 0.3f) { bd = d; best = sl; }
+        }
+        for (Bat bt : bats) {
+            float rx = bt.x - nx, ry = bt.y - ny, d = (float) Math.hypot(rx, ry);
+            if (d < bd && (rx * ax + ry * ay) > d * 0.3f) { bd = d; best = bt; }
+        }
+        if (best != null) return best;
+        return new float[]{clampF(nx + ax * 45, minC, maxX), clampF(ny + ay * 45, minC, maxY), 0, 0};
     }
 
     // ================= stuns =================
@@ -2155,7 +2292,7 @@ final class World {
                     if (bat.hp > 0 && Math.hypot(b.x - bat.x, b.y - bat.y) < 3.5f) { bat.damage(DMG_BULLET); hit = true; break; }
                 }
                 if (!hit) for (Slime sl : slimes) {
-                    if (Math.hypot(b.x - sl.cx(), b.y - sl.cy()) < 3.5f) { sl.hp -= scaleDmg(DMG_BULLET); sl.lastBy = src; sl.flash = 2; hit = true; break; }
+                    if (Math.hypot(b.x - sl.cx(), b.y - sl.cy()) < 3.5f) { int d = scaleDmg(DMG_BULLET); sl.hp -= d; sl.lastBy = src; if (src != null) src.dmgDealt += d; sl.flash = 2; hit = true; break; }
                 }
                 if (!hit) {
                     Stick o = manHitAt(b.x, b.y, b.team, 2f, null);
@@ -2278,7 +2415,8 @@ final class World {
             }
             for (Slime sl : slimes) {
                 if (sl.burnCd <= 0 && Math.hypot(sl.cx() - p.x, sl.cy() - p.y) < r + 2) {
-                    sl.hp -= scaleDmg(FLAME_DMG); sl.lastBy = src; sl.flash = 3; sl.burnCd = FLAME_BURN_CD;
+                    int d = scaleDmg(FLAME_DMG);
+                    sl.hp -= d; sl.lastBy = src; if (src != null) src.dmgDealt += d; sl.flash = 3; sl.burnCd = FLAME_BURN_CD;
                 }
             }
             Stick o = manHitAt(p.x, p.y, p.team, r, null);
@@ -2699,7 +2837,7 @@ final class World {
                 if ((clock / 6) % 3 != 0) put(Math.round(fx + upX * 2), Math.round(fy + upY * 2), BLUE_FLAME[3]);
             }
         } else if (s.melee == Stick.MELEE_STAFF) drawStaff(s, hx, hy);
-        else drawSword(s, hx, hy);
+        else if (s.melee != Stick.MELEE_NONE) drawSword(s, hx, hy);   // no weapon: bare fists
 
         // body, with the head handled like StickSimulation's render.ts
         float hdx = x[StickBody.HEAD] - x[StickBody.NECK], hdy = y[StickBody.HEAD] - y[StickBody.NECK];
@@ -2804,7 +2942,9 @@ final class World {
 
     /** Monster kills count double-slow: every second one is a level. */
     void creditMonster(Stick k) {
-        if (!levelsOn || k == null || !men.contains(k)) return;
+        if (k == null || !men.contains(k)) return;
+        k.monstersKilled++;
+        if (!levelsOn) return;
         if (++k.monsterKills % 2 == 0) levelUp(k);
     }
 
@@ -2820,17 +2960,27 @@ final class World {
         //        5 ranged dmg, 6 ranged rate, 7 projectile speed, 8 bend dmg, 9 bend rate
         int[] pool;
         if (s.cls != Stick.CLASS_NONE) pool = new int[]{8, 9, 7};
-        else if (rnd.nextBoolean()) pool = s.melee == Stick.MELEE_STAFF ? new int[]{0, 3, 4} : new int[]{0, 1, 2};
+        else if (!s.hasRanged() || rnd.nextBoolean())
+            pool = s.melee == Stick.MELEE_STAFF ? new int[]{0, 3, 4} : s.melee == Stick.MELEE_NONE ? new int[]{0, 1} : new int[]{0, 1, 2};
         else {
             pool = new int[]{5, 6, 7};
-            if (rare && s.extraProj < 4) { s.extraProj++; rare = false; pool = null; }   // one more arrow, star, bullet or flame per shot
+            if (rare && s.extraProj < 4) {          // one more arrow, star, bullet or flame per shot
+                s.extraProj++;
+                rare = false;
+                pool = null;
+                addBoon(s, "+1 " + rangedName(s.ranged).toLowerCase() + " per shot");
+            }
         }
         if (pool != null) {
             // a rare melee or bender upgrade is a bigger jump in one stat
             float step = rare ? 1.25f : LEVEL_STEP;
             int start = rnd.nextInt(pool.length);
             for (int k = 0; k < pool.length; k++) {
-                if (bump(s, pool[(start + k) % pool.length], step)) break;   // skip stats already at their cap
+                int stat = pool[(start + k) % pool.length];
+                if (bump(s, stat, step)) {                                 // (stats already at their cap are skipped)
+                    addBoon(s, (rare ? "+25% " : "+10% ") + statName(s, stat));
+                    break;
+                }
             }
         }
         s.barTimer = Stick.BAR_TICKS;
@@ -2850,6 +3000,49 @@ final class World {
             }
         }
     }
+
+    void addBoon(Stick s, String b) {
+        Integer n = s.boons.get(b);
+        s.boons.put(b, n == null ? 1 : n + 1);
+    }
+
+    static String rangedName(int r) {
+        switch (r) {
+            case Stick.RANGED_BOW: return "Arrow";
+            case Stick.RANGED_SHURIKEN: return "Shuriken";
+            case Stick.RANGED_BOMBSTAR: return "Exploding shuriken";
+            case Stick.RANGED_FLAME: return "Flame";
+            case Stick.RANGED_GUN: return "Bullet";
+            default: return "Shot";
+        }
+    }
+
+    static String statName(Stick s, int stat) {
+        String melee = s.melee == Stick.MELEE_STAFF ? "Staff" : s.melee == Stick.MELEE_NONE ? "Punch" : "Sword";
+        switch (stat) {
+            case 0: return melee.toLowerCase() + " damage";
+            case 1: return melee.toLowerCase() + " speed";
+            case 2: return "sword length";
+            case 3: return "healing power";
+            case 4: return "healing speed";
+            case 5: return rangedName(s.ranged).toLowerCase() + " damage";
+            case 6: return rangedName(s.ranged).toLowerCase() + " rate";
+            case 7: return "projectile speed";
+            case 8: return "bending damage";
+            default: return "bending speed";
+        }
+    }
+
+    /** One stats sample a second, for the desktop's graphs. */
+    void sampleStats(Stick s) {
+        int i = s.histN % Stick.HIST;
+        s.histDealt[i] = s.dmgDealt;
+        s.histTaken[i] = s.dmgTaken;
+        s.histLevel[i] = s.level;
+        s.histN++;
+    }
+
+    void resetStats() { for (Stick s : men) s.resetStats(); }
 
     static final float CAP_DMG = 3, CAP_RATE = 3, CAP_LEN = 2, CAP_HEAL = 3, CAP_PROJ = 2;
 
@@ -3101,7 +3294,7 @@ final class World {
         Stick lastBy;
 
         void damage(int d) {
-            if (w != null) { d = w.scaleDmg(d); if (src != null) lastBy = src; }
+            if (w != null) { d = w.scaleDmg(d); if (src != null) { lastBy = src; src.dmgDealt += d; } }
             hp -= d;
             flash = 5;
         }
@@ -3304,7 +3497,7 @@ final class World {
         void hit(int dmg, float nx, float ny) {
             if (hurtCd > 0) return;
             hurtCd = 8;
-            if (w != null) { dmg = w.scaleDmg(dmg); if (src != null) lastBy = src; }
+            if (w != null) { dmg = w.scaleDmg(dmg); if (src != null) { lastBy = src; src.dmgDealt += dmg; } }
             hp -= dmg;
             flash = 5;
             sq = -0.4f;

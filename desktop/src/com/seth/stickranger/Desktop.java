@@ -56,7 +56,8 @@ public final class Desktop {
     static final String KEY_COUNT = "count", KEY_SPAWN = "spawnMult", KEY_RESPAWN = "respawnIdx",
             KEY_TEAM = "team", KEY_PVP = "pvpPct", KEY_MELEE = "melee", KEY_RANGED = "ranged",
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
-            KEY_SCREEN = "screen", KEY_LEVELS = "levels",
+            KEY_SCREEN = "screen", KEY_LEVELS = "levels", KEY_DARK = "dark", KEY_CONTROL = "control",
+            KEY_MAX_ENEMIES = "maxEnemies",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
     static final int MIN_W = 32, MIN_H = 24;          // smallest window world, in game pixels (a stickman is ~17 tall)
@@ -100,7 +101,7 @@ public final class Desktop {
             if (x.equals("--window")) forcedMode = MODE_WINDOW;
             if (x.equals("--overlay")) forcedMode = MODE_OVERLAY;
         }
-        try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); } catch (Exception ignored) { }
+        applyTheme(new Prefs().get(KEY_DARK, 1) != 0);
         if (!singleInstance()) {
             JOptionPane.showMessageDialog(null,
                     "Stick Ranger is already running.\nLook for its icon in the system tray (bottom-right, maybe under the ^ arrow).",
@@ -111,6 +112,37 @@ public final class Desktop {
     }
 
     private static FileLock lock;   // held for the life of the process
+
+    static boolean dark;
+    private static final String[] DARK_KEYS = {"control", "info", "nimbusBase", "nimbusAlertYellow", "nimbusDisabledText",
+            "nimbusFocus", "nimbusGreen", "nimbusInfoBlue", "nimbusLightBackground", "nimbusOrange", "nimbusRed",
+            "nimbusSelectedText", "nimbusSelectionBackground", "text"};
+
+    /** Dark: Nimbus repainted in dark greys. Light: the normal Windows look. */
+    static void applyTheme(boolean on) {
+        dark = on;
+        try {
+            if (on) {
+                Object[] v = {new Color(38, 41, 47), new Color(48, 52, 60), new Color(22, 30, 44), new Color(248, 187, 0),
+                        new Color(128, 132, 140), new Color(115, 164, 209), new Color(176, 179, 50), new Color(66, 139, 221),
+                        new Color(28, 30, 36), new Color(191, 98, 4), new Color(169, 46, 34), Color.WHITE,
+                        new Color(74, 110, 160), new Color(228, 230, 235)};
+                for (int i = 0; i < DARK_KEYS.length; i++) UIManager.put(DARK_KEYS[i], v[i]);
+                for (UIManager.LookAndFeelInfo info : UIManager.getInstalledLookAndFeels()) {
+                    if ("Nimbus".equals(info.getName())) { UIManager.setLookAndFeel(info.getClassName()); return; }
+                }
+            } else {
+                for (String k : DARK_KEYS) UIManager.put(k, null);
+            }
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+        } catch (Exception ignored) { }
+    }
+
+    void setDark(boolean on) {
+        prefs.put(KEY_DARK, on ? 1 : 0);
+        applyTheme(on);
+        if (settings != null) settings.retheme();
+    }
 
     private static boolean singleInstance() {
         try {
@@ -147,6 +179,7 @@ public final class Desktop {
         setupTray();
         if (trayIcon == null) openSettings();  // no tray: the settings window is the only way in
 
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(new KeyTracker());
         lastNanos = System.nanoTime();
         Timer t = new Timer(4, e -> step());
         t.setCoalesce(true);
@@ -344,7 +377,9 @@ public final class Desktop {
 
     void applyPrefs() {
         world.setManCount(prefs.get(KEY_COUNT, 1));
-        world.spawnMult = Math.max(0, Math.min(20, prefs.get(KEY_SPAWN, 1)));
+        world.spawnMult = Math.max(0, Math.min(50, prefs.get(KEY_SPAWN, 1)));
+        world.maxEnemies = Math.max(1, Math.min(100, prefs.get(KEY_MAX_ENEMIES, 8)));
+        world.setControlled(prefs.get(KEY_CONTROL, -1));
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.get(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.get(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
@@ -403,6 +438,7 @@ public final class Desktop {
         lastNanos = now;
         if (!shown) { acc = 0; return; }
         if (windowed) updateSize(false);   // follows the window live while it's being resized
+        readKeys();
         int ticks = 0;
         while (acc >= TICK_NS && ticks < 5) {
             world.tick();
@@ -419,6 +455,38 @@ public final class Desktop {
         if (ticks > 0 && (!light || tickCount % 2 == 0 || ticks > 1)) {
             world.render(buf);
             canvas.repaint();
+        }
+    }
+
+    // ---------- the player's stickman ----------
+    static final int VK_W = 0x57, VK_A = 0x41, VK_S = 0x53, VK_D = 0x44, VK_J = 0x4A, VK_K = 0x4B,
+            VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28;
+    /** Keys held, as Swing heard them (used when Windows' own key state isn't available). */
+    static final java.util.Set<Integer> held = java.util.Collections.synchronizedSet(new java.util.HashSet<Integer>());
+
+    private boolean key(int vk, int awt) {
+        return Win32.ok ? Win32.keyDown(vk) : held.contains(awt);
+    }
+
+    /** WASD (or the arrows) to move and jump, J to attack, K for the special. */
+    private void readKeys() {
+        Stick p = null;
+        for (Stick s : world.men) if (s.controlled) p = s;
+        if (p == null) return;
+        p.inLeft = key(VK_A, java.awt.event.KeyEvent.VK_A) || key(VK_LEFT, java.awt.event.KeyEvent.VK_LEFT);
+        p.inRight = key(VK_D, java.awt.event.KeyEvent.VK_D) || key(VK_RIGHT, java.awt.event.KeyEvent.VK_RIGHT);
+        p.inUp = key(VK_W, java.awt.event.KeyEvent.VK_W) || key(VK_UP, java.awt.event.KeyEvent.VK_UP);
+        p.inDown = key(VK_S, java.awt.event.KeyEvent.VK_S) || key(VK_DOWN, java.awt.event.KeyEvent.VK_DOWN);
+        p.inAttack = key(VK_J, java.awt.event.KeyEvent.VK_J);
+        p.inSpecial = key(VK_K, java.awt.event.KeyEvent.VK_K);
+    }
+
+    static final class KeyTracker implements java.awt.KeyEventDispatcher {
+        @Override
+        public boolean dispatchKeyEvent(java.awt.event.KeyEvent e) {
+            if (e.getID() == java.awt.event.KeyEvent.KEY_PRESSED) held.add(e.getKeyCode());
+            else if (e.getID() == java.awt.event.KeyEvent.KEY_RELEASED) held.remove(e.getKeyCode());
+            return false;
         }
     }
 

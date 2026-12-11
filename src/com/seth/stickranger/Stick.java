@@ -3,10 +3,13 @@ package com.seth.stickranger;
 /** One stickman: his soft body plus everything World tracks about him. */
 final class Stick {
     // Weapon pools. Add new ids here and handle them in World.
-    static final int MELEE_SWORD = 0, MELEE_STAFF = 1;
+    static final int MELEE_SWORD = 0, MELEE_STAFF = 1, MELEE_NONE = 2;   // none: he fights with his fists
     static final int[] MELEE_POOL = {MELEE_SWORD, MELEE_STAFF};
-    static final int RANGED_BOW = 0, RANGED_SHURIKEN = 1, RANGED_FLAME = 2, RANGED_GUN = 3, RANGED_BOMBSTAR = 4;
+    static final int RANGED_BOW = 0, RANGED_SHURIKEN = 1, RANGED_FLAME = 2, RANGED_GUN = 3, RANGED_BOMBSTAR = 4,
+            RANGED_NONE = 5;
     static final int[] RANGED_POOL = {RANGED_BOW, RANGED_SHURIKEN, RANGED_FLAME, RANGED_GUN, RANGED_BOMBSTAR};
+
+    boolean hasRanged() { return ranged != RANGED_NONE; }
 
     /** Either kind of shuriken (plain, or the exploding one). */
     boolean throwsStars() { return ranged == RANGED_SHURIKEN || ranged == RANGED_BOMBSTAR; }
@@ -79,6 +82,28 @@ final class Stick {
         body.anySlack = false;
     }
 
+    // the player's stickman (desktop): keys held this tick, and what they did last tick
+    boolean controlled;
+    boolean inLeft, inRight, inUp, inDown, inAttack, inSpecial;
+    boolean prevAway, prevAttack, prevSpecial, usedDoubleJump;
+    int playerCdJ, playerCdK;
+    float playerTX, playerTY;
+
+    // stats (shown on the desktop's Stats tab)
+    float dmgDealt, dmgTaken;
+    int kills, deaths, monstersKilled;
+    final java.util.LinkedHashMap<String, Integer> boons = new java.util.LinkedHashMap<>();
+    static final int HIST = 600;                   // one sample a second: the last 10 minutes
+    final float[] histDealt = new float[HIST], histTaken = new float[HIST], histLevel = new float[HIST];
+    int histN;
+
+    void resetStats() {
+        dmgDealt = dmgTaken = 0;
+        kills = deaths = monstersKilled = 0;
+        boons.clear();
+        histN = 0;
+    }
+
     // levels (World.levelsOn): kills make his weapons better. Multipliers start at 1.
     int level = 1, monsterKills = 0, levelFlash = 0;
     float mMeleeDmg = 1, mMeleeRate = 1, mLen = 1, mHeal = 1, mHealRate = 1;
@@ -89,6 +114,7 @@ final class Stick {
     int lastByClock;
 
     void resetLevel() {
+        boons.clear();
         level = 1; monsterKills = 0; levelFlash = 0;
         mMeleeDmg = mMeleeRate = mLen = mHeal = mHealRate = 1;
         mRangedDmg = mRangedRate = mProjSpeed = mBendDmg = mBendRate = 1;

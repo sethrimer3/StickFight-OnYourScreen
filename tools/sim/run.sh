@@ -4,12 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 S=src/com/seth/stickranger
 rm -rf tools/sim/cls && mkdir -p tools/sim/cls
-javac -d tools/sim/cls $S/StickBody.java $S/Stick.java $S/World.java $S/Bend.java $S/Sand.java $S/Fluid.java tools/sim/Sim.java tools/sim/SmokeTest.java tools/sim/ResizeTest.java tools/sim/LevelTest.java tools/sim/StunTest.java
+javac -d tools/sim/cls $S/StickBody.java $S/Stick.java $S/World.java $S/Bend.java $S/Sand.java $S/Fluid.java tools/sim/Sim.java tools/sim/SmokeTest.java tools/sim/ResizeTest.java tools/sim/LevelTest.java tools/sim/StunTest.java tools/sim/PlayerTest.java
 if [ "${1:-}" = "smoke" ]; then
     java -cp tools/sim/cls com.seth.stickranger.SmokeTest
     java -cp tools/sim/cls com.seth.stickranger.ResizeTest
     java -cp tools/sim/cls com.seth.stickranger.LevelTest
     java -cp tools/sim/cls com.seth.stickranger.StunTest
+    java -cp tools/sim/cls com.seth.stickranger.PlayerTest
 else
     rm -rf tools/sim/out
     java -cp tools/sim/cls com.seth.stickranger.Sim "$@"

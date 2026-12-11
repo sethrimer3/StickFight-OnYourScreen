@@ -33,10 +33,11 @@ public class MainActivity extends Activity {
     static final String[] TEAM_NAMES = {"Yellow", "Red", "Blue", "Green"};
     static final String[] CLASS_NAMES = {"Weapons", "Waterbender", "Earthbender", "Firebender", "Tech"};
     static final int[] CLASS_COLORS = {0xFFF6E7A8, 0xFF7CC4F2, 0xFFC9A574, 0xFFF08A34, 0xFF8FF8FF};
-    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff"};
-    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF};
-    static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Exploding shuriken", "Flames", "Machine gun"};
-    static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_BOMBSTAR, Stick.RANGED_FLAME, Stick.RANGED_GUN};
+    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff", "None (fists)"};
+    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF, Stick.MELEE_NONE};
+    static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Exploding shuriken", "Flames", "Machine gun", "None"};
+    static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_BOMBSTAR, Stick.RANGED_FLAME, Stick.RANGED_GUN,
+            Stick.RANGED_NONE};
 
     private boolean wantStart = false;
     private float dp;
@@ -80,8 +81,10 @@ public class MainActivity extends Activity {
             prefs.edit().putInt(StickService.KEY_COUNT, v).apply();
             refreshSlots(v);
         });
-        slider(world, "Enemy spawn rate", 0, 20, prefs.getInt(StickService.KEY_SPAWN, 1),
+        slider(world, "Enemy spawn rate", 0, 50, prefs.getInt(StickService.KEY_SPAWN, 1),
                 v -> v == 0 ? "None" : v + "×", v -> prefs.edit().putInt(StickService.KEY_SPAWN, v).apply());
+        slider(world, "Max enemies at once", 1, 100, prefs.getInt(StickService.KEY_MAX_ENEMIES, 8),
+                v -> String.valueOf(v), v -> prefs.edit().putInt(StickService.KEY_MAX_ENEMIES, v).apply());
         slider(world, "Respawn", 0, StickService.RESPAWN_SECONDS.length - 1,
                 prefs.getInt(StickService.KEY_RESPAWN, StickService.RESPAWN_DEFAULT),
                 v -> StickService.RESPAWN_SECONDS[v] == 0 ? "Off" : StickService.RESPAWN_SECONDS[v] + " s",

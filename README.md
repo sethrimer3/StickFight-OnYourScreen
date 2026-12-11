@@ -8,8 +8,8 @@ An Android "desktop pet" app (shown as **Stick Ranger** on the phone): soft-body
 - **Pixel look:** the whole scene is drawn on a low-res grid (1 game pixel = 3 dp) with Bresenham lines.
 - **Teams:** yellow, red, blue and green. Different teams fight, and stickman-on-stickman damage has its own multiplier.
 - **Weapons:**
-    - Melee: sword (StickBladeRPG swing), or a staff that heals teammates.
-    - Ranged: bow, plain shuriken (3 or 4 points, sticks where it lands and fades away after 5 s), exploding shuriken (from Breakout-BallsAndSquares: bursts into fiery darts), blue flames (TowerDefense wizard fire), or a machine gun with tracers.
+    - Melee: sword (StickBladeRPG swing), a staff that heals teammates, or none (fists).
+    - Ranged: bow, plain shuriken (3 or 4 points, sticks where it lands and fades away after 5 s), exploding shuriken (from Breakout-BallsAndSquares: bursts into fiery darts), blue flames (TowerDefense wizard fire), or a machine gun with tracers. Or none: he walks up and fights hand to hand.
 - **Classes that replace the weapons:**
     - Waterbender: tai-chi water whips, a lobbed water ball, a geyser that erupts under an enemy, a tidal wave rolling along the ground, ice shards that stick where they land and melt, and ice walls that melt into puddles. The water is real falling-sand water: it splashes, flows into puddles and soaks away.
     - Earthbender: everything is made of falling-sand grains (Powder Toy style). Boulders are gathered from loose grains, waves lift the ground as they pass, and stalagmites are packed grain by grain. Shots, blades, blasts and running feet knock grains loose.
@@ -41,6 +41,12 @@ export ANDROID_HOME=/path/to/android-sdk     # needs platforms;android-34 and bu
 The same stickmen, on a Windows desktop. They walk along the screen edges and the top of the taskbar, drawn in a see-through, always-on-top window. Clicks pass straight through to your apps everywhere except on a stickman, so you can grab and throw them with the mouse. A tray icon opens the settings (the same options as the phone) and has Spawn, Hide and Quit. With more than one monitor, pick the one they walk on under **Where they live → Screen** in the settings, or from the tray's **Desktop screen** menu. Screens are numbered left to right; if the chosen one is unplugged they move to the main screen until it's back.
 
 Or put them **in a window** instead: an ordinary window with a black background that you can move and resize. The stickmen fight along its edges, and the arena follows the window's size live, down to a tiny 96 × 72 pixels. Pick it under **Where they live** in the settings, from the tray menu, or start with `StickRanger.exe --window`. Right-click inside the window for a menu; closing it quits.
+
+**Play as one of them:** tick "Control him" on a stickman in the settings. W/A/S/D (or the arrow keys) walk him along his wall; the key pointing away from his wall jumps, and pressing it again in the air double-jumps. J attacks (a swing or punch the way you're holding), K is the special: hold it to keep firing his ranged weapon, or for benders a move picked by the direction you hold (neutral, sideways, up or down, Smash-style). On the desktop overlay the keys work whatever window you're in, so untick it to type normally.
+
+**Stats tab:** a live table of every stickman (level, kills, deaths, K/D, enemies killed, damage dealt and taken), and sections that open and close: damage and level graphs over the last ten minutes, kills and deaths as bars, a donut of who's dealt the damage, and each stickman's level-up boons.
+
+**Dark mode** is on by default (Settings > This computer).
 
 It needs no admin rights: it's a portable folder with its own Java runtime, and it keeps its settings in `%APPDATA%\StickRanger`. "Start when I sign in to Windows" puts a small launcher in your own Startup folder.
 

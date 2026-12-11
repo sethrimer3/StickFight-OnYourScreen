@@ -338,8 +338,10 @@ final class Fluid {
             if (i < 0 || type[i] != FIRE) continue;
             Stick was = World.src;
             World.src = owner[i];
-            sl.hp -= w.scaleDmg(1);
+            int d = w.scaleDmg(1);
+            sl.hp -= d;
             sl.lastBy = owner[i];
+            if (owner[i] != null) owner[i].dmgDealt += d;
             World.src = was;
             sl.flash = 3;
             sl.burnCd = 20;

@@ -128,6 +128,7 @@ final class Bend {
 
     /** [x, y, vx, vy] of a target, or the last known for a vanished one. */
     float[] targetOf(Object ref) {
+        if (ref instanceof float[]) { float[] p = (float[]) ref; return new float[]{p[0], p[1], 0, 0}; }
         if (ref instanceof Stick) {
             Stick o = (Stick) ref;
             return new float[]{o.waistX(), o.waistY(),
@@ -142,6 +143,7 @@ final class Bend {
     }
 
     float[] feetOf(Object ref) {
+        if (ref instanceof float[]) return new float[]{((float[]) ref)[0], ((float[]) ref)[1]};
         if (ref instanceof Stick) return new float[]{((Stick) ref).body.feetX(), ((Stick) ref).body.feetY()};
         if (ref instanceof Slime) return new float[]{((Slime) ref).x, ((Slime) ref).y};
         return targetOf(ref);
@@ -155,10 +157,49 @@ final class Bend {
     }
 
     boolean alive(Object ref) {
+        if (ref instanceof float[]) return true;
         if (ref instanceof Stick) return !((Stick) ref).dead;
         if (ref instanceof Slime) return ((Slime) ref).hp > 0 && w.slimes.contains(ref);
         if (ref instanceof World.Bat) return ((World.Bat) ref).hp > 0 && w.bats.contains(ref);
         return false;
+    }
+
+    /**
+     * The player's bender: J (special=false) is his quick attack; K (special=true)
+     * picks a move by direction, dirKey 0 neutral, 1 side, 2 up, 3 down. Ignores
+     * the AI's cooldowns (the player has his own), but not stunned limbs.
+     * Returns true if a move started.
+     */
+    boolean playerMove(Stick s, boolean special, int dirKey, Object ref) {
+        if (s.move >= 0) return false;
+        int[][] table;                          // [neutral, side, up, down] for J, then for K
+        switch (s.cls) {
+            case WATER: table = new int[][]{{W_SHARDS, W_WHIP, W_SHARDS, W_ICESPIKE}, {W_BALL, W_WAVE, W_GEYSER, W_FREEZE}}; break;
+            case EARTH: table = new int[][]{{E_ROCK, E_ROCK, E_SPIKE, E_PIERCE}, {E_WAVE, E_WAVE, E_SPIKE, E_PIERCE}}; break;
+            case FIRE: table = new int[][]{{F_COMBO, F_COMBO, F_KICK, F_RING}, {F_ZAP, F_JET, F_BOMB, F_WALL}}; break;
+            case TECH: table = new int[][]{{T_BLASTER, T_BLASTER, T_MISSILES, T_LASER}, {T_CANNON, T_LASER, T_MISSILES, T_CANNON}}; break;
+            default: return false;
+        }
+        int move = table[special ? 1 : 0][dirKey];
+        if (move == F_KICK ? s.legsOut() : (s.armROut() || s.armLOut())) return false;
+        int dur;
+        switch (move) {
+            case W_WHIP: dur = 34; break; case W_SHARDS: dur = 22; break; case W_BALL: dur = 24; break;
+            case W_WAVE: dur = 16; break; case W_GEYSER: dur = 20; break; case W_ICESPIKE: dur = 18; break;
+            case W_FREEZE: dur = 30; break; case E_ROCK: dur = 34; break; case E_WAVE: dur = 16; break;
+            case E_SPIKE: dur = 14; break; case E_PIERCE: dur = 16; break; case F_COMBO: dur = 26; break;
+            case F_JET: dur = 22; break; case F_KICK: dur = 18; break; case F_RING: dur = 20; break;
+            case F_BOMB: dur = 24; break; case F_WALL: dur = 14; break; case F_ZAP: dur = 32; break;
+            case T_BLASTER: dur = 20; break; case T_CANNON: dur = 40; break; case T_MISSILES: dur = 24; break;
+            default: dur = 52;
+        }
+        // the stunning moves keep a cooldown even for the player
+        if (move == W_ICESPIKE || move == W_FREEZE || move == E_PIERCE || move == F_ZAP) {
+            if (s.cdG > 0) return false;
+            s.cdG = 300;
+        }
+        start(s, move, dur, ref);
+        return true;
     }
 
     private boolean tryStart(Stick s, Object ref, float[] t) {
@@ -948,7 +989,11 @@ final class Bend {
         }
         if (!dealDamage || hit == null) return;
         if (hit instanceof Stick) w.hurtMan((Stick) hit, dx * 0.3f, dy * 0.3f, DMG_LASER, false, true);
-        else if (hit instanceof Slime) { ((Slime) hit).hp -= w.scaleDmg(DMG_LASER); ((Slime) hit).lastBy = World.src; ((Slime) hit).flash = 2; }
+        else if (hit instanceof Slime) {
+            int d = w.scaleDmg(DMG_LASER);
+            ((Slime) hit).hp -= d; ((Slime) hit).lastBy = World.src; ((Slime) hit).flash = 2;
+            if (World.src != null) World.src.dmgDealt += d;
+        }
         else ((World.Bat) hit).damage(DMG_LASER);
     }
 

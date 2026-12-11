@@ -19,7 +19,7 @@ final class Win32 {
     static final long WS_EX_TRANSPARENT = 0x20L, WS_EX_TOOLWINDOW = 0x80L, WS_EX_APPWINDOW = 0x40000L,
             WS_EX_LAYERED = 0x80000L, WS_EX_NOACTIVATE = 0x08000000L;
 
-    private static MethodHandle findWindow, getLong, setLong;
+    private static MethodHandle findWindow, getLong, setLong, keyState;
     static boolean ok;
 
     static {
@@ -33,10 +33,25 @@ final class Win32 {
                         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
                 setLong = l.downcallHandle(u.find("SetWindowLongPtrW").get(),
                         FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG));
+                keyState = l.downcallHandle(u.find("GetAsyncKeyState").get(),
+                        FunctionDescriptor.of(ValueLayout.JAVA_SHORT, ValueLayout.JAVA_INT));
                 ok = true;
             }
         } catch (Throwable t) {
             ok = false;
+        }
+    }
+
+    /**
+     * Is this key held down right now, whichever app has the keyboard? (The
+     * overlay never takes focus, so it can't hear keys the normal way.)
+     */
+    static boolean keyDown(int vk) {
+        if (!ok || keyState == null) return false;
+        try {
+            return (((short) keyState.invoke(vk)) & 0x8000) != 0;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
