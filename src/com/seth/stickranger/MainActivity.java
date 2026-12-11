@@ -35,8 +35,8 @@ public class MainActivity extends Activity {
     static final int[] CLASS_COLORS = {0xFFF6E7A8, 0xFF7CC4F2, 0xFFC9A574, 0xFFF08A34, 0xFF8FF8FF};
     static final String[] MELEE_NAMES = {"Random", "Sword", "Staff"};
     static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF};
-    static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Flames", "Machine gun"};
-    static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_FLAME, Stick.RANGED_GUN};
+    static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Exploding shuriken", "Flames", "Machine gun"};
+    static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_BOMBSTAR, Stick.RANGED_FLAME, Stick.RANGED_GUN};
 
     private boolean wantStart = false;
     private float dp;

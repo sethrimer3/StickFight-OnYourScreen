@@ -5,8 +5,11 @@ final class Stick {
     // Weapon pools. Add new ids here and handle them in World.
     static final int MELEE_SWORD = 0, MELEE_STAFF = 1;
     static final int[] MELEE_POOL = {MELEE_SWORD, MELEE_STAFF};
-    static final int RANGED_BOW = 0, RANGED_SHURIKEN = 1, RANGED_FLAME = 2, RANGED_GUN = 3;
-    static final int[] RANGED_POOL = {RANGED_BOW, RANGED_SHURIKEN, RANGED_FLAME, RANGED_GUN};
+    static final int RANGED_BOW = 0, RANGED_SHURIKEN = 1, RANGED_FLAME = 2, RANGED_GUN = 3, RANGED_BOMBSTAR = 4;
+    static final int[] RANGED_POOL = {RANGED_BOW, RANGED_SHURIKEN, RANGED_FLAME, RANGED_GUN, RANGED_BOMBSTAR};
+
+    /** Either kind of shuriken (plain, or the exploding one). */
+    boolean throwsStars() { return ranged == RANGED_SHURIKEN || ranged == RANGED_BOMBSTAR; }
 
     // Teams: pale head colors. Different teams fight each other.
     static final int TEAM_YELLOW = 0, TEAM_RED = 1, TEAM_BLUE = 2, TEAM_GREEN = 3;
@@ -25,7 +28,7 @@ final class Stick {
     int dir = 1;
     boolean attached = true;
     boolean thrown = false;      // picked up and let go: real gravity until he lands
-    boolean topLock = false;     // put on the top edge: stays there until picked up
+    boolean topLock = false;     // put on the top edge: that's his home now; off it, he heads back
     boolean lockBeforeGrab = false;
     int turnTimer = 400;
     int bumpCd = 0, hitCd = 0, burnCd = 0, invuln = 0;

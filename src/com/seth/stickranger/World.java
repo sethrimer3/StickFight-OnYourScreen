@@ -51,6 +51,8 @@ final class World {
     static final int STAR_COOLDOWN = 36;            // fireRate 1.4 / s
     static final float STAR_SPEED = 5.2f;           // 260 units/s
     static final int STAR_LIFE = 55;                // 1.1 s in flight, then it shatters in the air
+    static final int PLAIN_STAR_LIFE = 250;         // a plain shuriken: gone 5 s after it's thrown
+    static final int STAR_FADE = 40;                // ...fading out over its last 0.8 s
     static final int STAR_FUSE = 150;               // 3 s stuck, then it shatters
     static final float STAR_SPIN = 0.36f;           // 18 rad/s
     static final float SHARD_SPEED = 4.2f;          // 210 units/s
@@ -180,7 +182,7 @@ final class World {
         if (slot < men.size()) {
             Stick s = men.get(slot);
             if (melee >= 0 && s.melee != melee) { s.melee = melee; s.swingTick = -1; s.castTick = -1; }
-            if (ranged >= 0 && s.ranged != ranged) { s.ranged = ranged; s.rangedTick = -1; }
+            if (ranged >= 0 && s.ranged != ranged) { s.ranged = ranged; s.rangedTick = -1; s.starPoints = starPointsFor(s); }
         }
     }
 
@@ -223,7 +225,7 @@ final class World {
         s.team = slotTeam[s.slot];
         s.edge = e;
         s.attached = true;
-        s.thrown = s.topLock = false;
+        s.thrown = false;                 // (topLock stays: a stickman who lives up top goes back there)
         s.dir = rnd.nextBoolean() ? 1 : -1;
         s.turnTimer = 50 * (6 + rnd.nextInt(12));
         s.hp = Stick.MAX_HP;
@@ -250,7 +252,7 @@ final class World {
         s.body.damping = StickBody.DAMPING;
         java.util.Arrays.fill(s.ghAge, 99);
         s.healFlash = 0;
-        s.starPoints = 3 + rnd.nextInt(3);
+        s.starPoints = starPointsFor(s);
         s.aggro = 0.3f + rnd.nextFloat() * 0.7f;
         s.caution = rnd.nextFloat();
         s.agility = 0.7f + rnd.nextFloat() * 0.6f;
@@ -376,13 +378,21 @@ final class World {
                     : perimDiff(me, perim(foe.edge, foe.body.feetX(), foe.body.feetY()));
             boolean foeReachable = foe != null && foe.attached && !(s.topLock && s.edge == TOP && foe.edge != TOP);
             boolean free = s.swingTick < 0 && s.castTick < 0 && s.rangedTick < 0;
-            boolean canLeap = free && s.leapCd <= 0 && !s.topLock;
+            boolean canLeap = free && s.leapCd <= 0;
+            boolean onTopHome = s.topLock && s.edge == TOP;
+            boolean goHome = s.topLock && s.edge != TOP;          // knocked or jumped off the top: get back up
 
             Stick hurtMate = s.cls == Stick.CLASS_NONE && s.melee == Stick.MELEE_STAFF && s.healCd <= 0 && free
                     ? pickHealTarget(s) : null;
             s.running = false;
             boolean busyActing = s.swingTick >= 0 || s.castTick >= 0 || s.move >= 0;
-            if (!busyActing && considerRetreat(s, foe, foeDist, foeDiff, foeReachable)) {
+            if (goHome && !busyActing && !(foe != null && foeDist < 14)) {
+                walk = true;                                   // fight his way back to the top
+                s.running = true;
+                s.dir = dirToTop(s);
+                if (s.cls == Stick.CLASS_NONE && s.rangedTick < 0) s.usingRanged = false;
+                if (canLeap && rnd.nextFloat() < 0.05f * s.agility) leapHome(s);
+            } else if (!busyActing && considerRetreat(s, foe, foeDist, foeDiff, foeReachable)) {
                 walk = true;                                   // hurt: break off and run (to a healer if there is one)
                 s.running = true;
                 if (s.cls == Stick.CLASS_NONE && s.rangedTick < 0) s.usingRanged = false;
@@ -391,7 +401,7 @@ final class World {
                     || s.act == Stick.ACT_WAVE || s.act == Stick.ACT_LOOK) {
                 walk = false;                                  // busy being a person
             } else if (s.cls != Stick.CLASS_NONE) {
-                walk = bend.decide(s, foe, foeDist, canLeap && s.move < 0);   // benders: their own moves
+                walk = bend.decide(s, foe, foeDist, canLeap && s.move < 0 && !onTopHome);   // benders: their own moves
                 if (walk && foe != null) s.running = foeDist > 60;
             } else if (s.swingTick >= 0 || s.castTick >= 0) {
                 walk = false;                                  // finish the swing or the cast
@@ -411,6 +421,7 @@ final class World {
             } else if (canLeap && foe != null && foeDist < 40 && acrobatics(s, foe, foeDist, 0.6f)) {
                 walk = false;                                  // closing in: vault over him or jump in
             } else if (canLeap && foe != null && foeDist > 40 && foeDist < LEAP_RANGE
+                    && !(onTopHome && foe.edge != TOP)
                     && rnd.nextFloat() < 0.03f * s.agility * (0.5f + s.aggro)) {
                 leapAt(s, foe);                                // ninja leap at him
                 walk = false;
@@ -475,7 +486,7 @@ final class World {
             if (foeDist < 16 && s.swingTick < 0 && s.swingCd <= 0) {
                 s.usingRanged = false;
                 startSwing(s, foe.waistX(), foe.waistY());
-            } else if (s.swingTick < 0 && (s.ranged == Stick.RANGED_SHURIKEN || s.ranged == Stick.RANGED_GUN)
+            } else if (s.swingTick < 0 && (s.throwsStars() || s.ranged == Stick.RANGED_GUN)
                     && foeDist > 20) {
                 s.usingRanged = true;
                 aim = true;
@@ -542,7 +553,7 @@ final class World {
         if (!s.attached && man.dragJoint < 0 && man.contactAny > 0 && s.hoverT <= 0) {
             s.attached = true;
             s.edge = chooseEdge(s);
-            if (s.thrown && s.edge == TOP) s.topLock = true;
+            if (s.thrown) s.topLock = s.edge == TOP;   // thrown somewhere: that's where he lives now
             s.thrown = false;
         }
         // corners: hand over to the next edge, or turn around if parked on the top
@@ -1357,11 +1368,12 @@ final class World {
                         float wob = s.aimAngle + (rnd.nextFloat() - 0.5f) * 0.25f + fan(k);
                         Star st = new Star();
                         st.points = s.starPoints;
+                        st.explodes = s.ranged == Stick.RANGED_BOMBSTAR;
                         st.radius = starRadius(st.points);
                         st.x = nx + (float) Math.cos(wob) * 6; st.y = ny + (float) Math.sin(wob) * 6;
                         st.vx = (float) Math.cos(wob) * speed; st.vy = (float) Math.sin(wob) * speed;
                         st.spinDir = rnd.nextBoolean() ? 1 : -1;
-                        st.life = STAR_LIFE;
+                        st.life = st.explodes ? STAR_LIFE : PLAIN_STAR_LIFE;
                         st.damage = st.points - 1;
                         st.team = s.team;
                         stars.add(st);
@@ -1685,6 +1697,21 @@ final class World {
         for (int i = stars.size() - 1; i >= 0; i--) {
             Star st = stars.get(i);
             src = st.owner;
+            if (!st.explodes) {
+                // a plain shuriken never bursts: it sticks where it lands and fades away
+                if (--st.life <= 0) { stars.remove(i); continue; }
+                if (st.stuck) {
+                    boolean gone = (st.hostBat != null && st.hostBat.hp <= 0) || (st.hostSlime != null && st.hostSlime.hp <= 0)
+                            || (st.hostMan != null && st.hostMan.dead);
+                    if (gone) {                     // its host is gone: it drops out of the air, fading fast
+                        st.hostBat = null; st.hostSlime = null; st.hostMan = null;
+                        st.life = Math.min(st.life, STAR_FADE / 2);
+                    } else if (st.hostBat != null) { st.x = st.hostBat.x + st.offX; st.y = st.hostBat.y + st.offY; }
+                    else if (st.hostSlime != null) { st.x = st.hostSlime.cx() + st.offX; st.y = st.hostSlime.cy() + st.offY; }
+                    else if (st.hostMan != null) { st.x = st.hostMan.waistX() + st.offX; st.y = st.hostMan.waistY() + st.offY; }
+                    continue;
+                }
+            }
             if (st.stuck) {
                 if (st.hostBat != null) {
                     if (st.hostBat.hp <= 0) { shatter(st); stars.remove(i); continue; }
@@ -1742,8 +1769,35 @@ final class World {
                 st.stuck = true;
                 st.fuse = STAR_FUSE;
             }
-            if (!st.stuck && --st.life <= 0) { shatter(st); stars.remove(i); }
+            if (st.explodes && !st.stuck && --st.life <= 0) { shatter(st); stars.remove(i); }
         }
+    }
+
+    /** Which way to walk along the perimeter to reach the top edge soonest. */
+    int dirToTop(Stick s) {
+        switch (s.edge) {
+            case RIGHT: return 1;              // up the right wall
+            case LEFT: return -1;              // up the left wall
+            case BOTTOM: return s.body.feetX() > gw / 2f ? 1 : -1;   // to the nearer wall first
+            default: return s.dir;
+        }
+    }
+
+    /** A leap back up to the top, when it's within reach. */
+    void leapHome(Stick s) {
+        float fx = s.body.feetX(), fy = s.body.feetY();
+        float tx, dist;
+        if (s.edge == RIGHT) { tx = maxX - 10 - rnd.nextFloat() * 14; dist = fy - minC; }
+        else if (s.edge == LEFT) { tx = minC + 10 + rnd.nextFloat() * 14; dist = fy - minC; }
+        else { tx = clampF(fx + (rnd.nextFloat() - 0.5f) * 30, minC + 6, maxX - 6); dist = maxY - minC; }
+        if (dist > LEAP_RANGE) return;
+        startLeap(s, tx, minC + 6, TOP, 1, 0);
+        s.leapCd = 70 + rnd.nextInt(50);
+    }
+
+    /** Plain shurikens have 3 or 4 points; the exploding kind 3 to 5. */
+    int starPointsFor(Stick s) {
+        return s.ranged == Stick.RANGED_SHURIKEN ? 3 + rnd.nextInt(2) : 3 + rnd.nextInt(3);
     }
 
     void stick(Star st, float hx, float hy) {
@@ -1778,6 +1832,14 @@ final class World {
             Shard sh = shards.get(i);
             src = sh.owner;
             sh.x += sh.vx; sh.y += sh.vy;
+            if (rnd.nextInt(3) != 0) {         // a little fire streaming off each dart
+                Particle p = new Particle();
+                p.x = sh.x - sh.vx * (0.4f + rnd.nextFloat() * 0.4f); p.y = sh.y - sh.vy * (0.4f + rnd.nextFloat() * 0.4f);
+                p.vx = -sh.vx * 0.08f + (rnd.nextFloat() - 0.5f) * 0.3f; p.vy = -sh.vy * 0.08f + (rnd.nextFloat() - 0.5f) * 0.3f;
+                p.color = Bend.FIRE_PAL[1 + rnd.nextInt(3)];
+                p.life = 3 + rnd.nextInt(4);
+                parts.add(p);
+            }
             boolean hit = false;
             for (Bat b : bats) {
                 if (b == sh.skipBat || b.hp <= 0) continue;
@@ -2315,12 +2377,17 @@ final class World {
         drawBullets();
         drawOrbs();
         for (Star st : stars) {
+            if (!st.explodes) {
+                int a = st.life >= STAR_FADE ? 255 : Math.max(0, 255 * st.life / STAR_FADE);
+                drawStar(st.x, st.y, st.points, st.radius, st.rot, false, a);
+                continue;
+            }
             boolean flash = st.stuck && (st.fuse < 4 || (st.fuse < 25 && (st.fuse / 3) % 2 == 0));
             drawStar(st.x, st.y, st.points, st.radius, st.rot, flash, 255);
         }
-        for (Shard sh : shards) {
-            put(Math.round(sh.x), Math.round(sh.y), 0xFFF4F8FB);
-            put(Math.round(sh.x - sh.vx * 0.3f), Math.round(sh.y - sh.vy * 0.3f), 0xFF7F8D9C);
+        for (Shard sh : shards) {      // white-hot dart, glowing orange behind
+            put(Math.round(sh.x), Math.round(sh.y), Bend.FIRE_PAL[4]);
+            put(Math.round(sh.x - sh.vx * 0.3f), Math.round(sh.y - sh.vy * 0.3f), Bend.FIRE_PAL[2]);
         }
     }
 
@@ -2466,7 +2533,7 @@ final class World {
         if (s.cls == Stick.CLASS_TECH) { /* drawn over the body below */ }
         else if (s.cls != Stick.CLASS_NONE) bend.drawFists(s);
         else if (s.usingRanged && s.ranged == Stick.RANGED_BOW) drawBow(s, hx, hy);
-        else if (s.usingRanged && s.ranged == Stick.RANGED_SHURIKEN) {
+        else if (s.usingRanged && s.throwsStars()) {
             if (s.rangedCd < STAR_COOLDOWN - 8)                 // a fresh star in his hand
                 drawStar(hx, hy, s.starPoints, starRadius(s.starPoints) * 0.8f, 0.3f, false, 255);
         } else if (s.usingRanged && s.ranged == Stick.RANGED_GUN) {
@@ -2806,7 +2873,7 @@ final class World {
         Stick owner = src;
         float x, y, vx, vy, rot, radius, offX, offY;
         int points, spinDir, life, fuse, damage, team = NO_TEAM;
-        boolean stuck;
+        boolean stuck, explodes = true;
         Bat hostBat;
         Slime hostSlime;
         Stick hostMan;

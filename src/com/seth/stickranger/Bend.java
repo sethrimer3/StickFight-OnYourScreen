@@ -105,7 +105,8 @@ final class Bend {
         if (ref == null) return w.patrol(s);
         float[] t = targetOf(ref);
         w.faceToward(s, t[0], t[1]);
-        if (ref == foe && canLeap && foeDist > 50 && foeDist < World.LEAP_RANGE && rnd.nextFloat() < 0.02f) {
+        if (ref == foe && canLeap && foeDist > 50 && foeDist < World.LEAP_RANGE && rnd.nextFloat() < 0.02f
+                && !(s.topLock && s.edge == World.TOP && foe.edge != World.TOP)) {
             w.leapAt(s, foe);
             return false;
         }

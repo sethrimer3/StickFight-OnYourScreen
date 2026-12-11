@@ -9,13 +9,14 @@ An Android "desktop pet" app (shown as **Stick Ranger** on the phone): soft-body
 - **Teams:** yellow, red, blue and green. Different teams fight, and stickman-on-stickman damage has its own multiplier.
 - **Weapons:**
     - Melee: sword (StickBladeRPG swing), or a staff that heals teammates.
-    - Ranged: bow, shuriken (from Breakout-BallsAndSquares), blue flames (TowerDefense wizard fire), or a machine gun with tracers.
+    - Ranged: bow, plain shuriken (3 or 4 points, sticks where it lands and fades away after 5 s), exploding shuriken (from Breakout-BallsAndSquares: bursts into fiery darts), blue flames (TowerDefense wizard fire), or a machine gun with tracers.
 - **Classes that replace the weapons:**
     - Waterbender: tai-chi water whips, a lobbed water ball, a geyser that erupts under an enemy, a tidal wave rolling along the ground, ice shards that stick where they land and melt, and ice walls that melt into puddles. The water is real falling-sand water: it splashes, flows into puddles and soaks away.
     - Earthbender: everything is made of falling-sand grains (Powder Toy style). Boulders are gathered from loose grains, waves lift the ground as they pass, and stalagmites are packed grain by grain. Shots, blades, blasts and running feet knock grains loose.
     - Firebender: fireball combos, spinning fire kicks, flame jets, rocket leaps, a fire nova, a lobbed fire bomb that rains burning embers onto the ground, a wall of fire, and lightning. Fire turns water into rising steam, and fireballs die in puddles.
     - Tech: plasma blaster and cannon, homing micro-missiles, sweeping laser, jetpack hover, energy shield, blink teleport, energy blade.
 - **Acrobatics:** ninja leaps with flips, mid-air attacks, dodge flips, combat rolls and afterimages.
+- **The top of the screen:** put a stickman on the top edge and that's his home. He can still leap around up there, and if he's knocked or jumps off, he fights his way back: running up the nearest wall or leaping back up. Pick him up and put him somewhere else to change that.
 - **Behaviour:** personalities, gaits (stroll, walk, run, limp), head tracking, breathing, fighting stance, flinches, retreating to healers, kiting, celebrating. Idle life includes waving, stretching, sitting and sleeping.
 - **Level ups (optional, in settings):** every stickman kill, or every second slime or bat, levels a stickman up. His level shows in a pixel font beside his health bar. Each level makes a random stat of his weapon 10% better, choosing only stats that fit it: damage, attack speed, projectile speed, sword length, or healing for the staff. One time in ten it's a rare upgrade instead: an extra arrow, star, bullet or flame per shot, or a 25% jump for melee and benders. Stats are capped (damage at 3×) so nobody becomes unbeatable. Turning it off resets everyone.
 - **Death and respawn:** the body breaks into its bones. On respawn, god rays shine down and the bones fly back together. Respawn timing is configurable, or off.
