@@ -8,6 +8,7 @@ package com.seth.stickranger;
 public class ArmadilloTest {
     public static void main(String[] a) {
         World w = new World();
+        w.terrainMode = Terrain.NONE;          // flat ground: these check controls, not terrain
         w.setManCount(1);
         w.setLoadout(0, Stick.MELEE_NONE, Stick.RANGED_NONE);   // a dummy: it won't fight back
         w.spawnMult = 0;

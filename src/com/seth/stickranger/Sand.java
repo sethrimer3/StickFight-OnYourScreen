@@ -155,6 +155,13 @@ final class Sand {
 
     boolean isSoft(int i) { return cell[i] == TERRAIN && SOFT[mat[i]]; }
 
+    /** Solid terrain (not grass or flowers, not loose sand): what enemies stand on and bump into. */
+    boolean terrainAt(float x, float y) {
+        if (terrainCount == 0) return false;
+        int i = idx(x, y);
+        return i >= 0 && cell[i] == TERRAIN && !SOFT[mat[i]];
+    }
+
     boolean solidAt(float x, float y) {
         int i = idx(x, y);
         return i >= 0 && isSolid(i);

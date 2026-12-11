@@ -8,6 +8,7 @@ package com.seth.stickranger;
 public class PlayerTest {
     static World world(int cls, int melee, int ranged) {
         World w = new World();
+        w.terrainMode = Terrain.NONE;          // flat ground: these check controls, not terrain
         w.setTeam(0, 0); w.setTeam(1, 1);
         w.setClass(0, cls);
         w.setLoadout(0, melee, ranged);
@@ -74,6 +75,7 @@ public class PlayerTest {
         }
         // no weapons at all: fists, and he walks up to fight instead of shooting
         World wf = new World();
+        wf.terrainMode = Terrain.NONE;          // flat ground: these check controls, not terrain
         wf.setTeam(0, 0); wf.setTeam(1, 1);
         wf.setLoadout(0, Stick.MELEE_FISTS, Stick.RANGED_NONE);
         wf.setLoadout(1, Stick.MELEE_KICKS, Stick.RANGED_NONE);
@@ -89,6 +91,7 @@ public class PlayerTest {
         // the kicker got through his whole chain at least once
         // training dummies never hurt anyone
         World wd = new World();
+        wd.terrainMode = Terrain.NONE;          // flat ground: these check controls, not terrain
         wd.setTeam(0, 0); wd.setTeam(1, 1);
         wd.setLoadout(0, Stick.MELEE_NONE, Stick.RANGED_NONE);
         wd.setLoadout(1, Stick.MELEE_NONE, Stick.RANGED_NONE);
@@ -111,6 +114,7 @@ public class PlayerTest {
         if (minFuel > Stick.FUEL_MAX - 10) throw new AssertionError("no fuel used: " + minFuel);   // (he may hit the ceiling first)
         // Active slots: any mix of the four, kept in slot order
         World wa = new World();
+        wa.terrainMode = Terrain.NONE;          // flat ground: these check controls, not terrain
         wa.resize(200, 90);
         wa.setActive(0, false); wa.setActive(2, true); wa.setActive(3, true);
         if (wa.men.size() != 2 || wa.men.get(0).slot != 2 || wa.men.get(1).slot != 3) throw new AssertionError("active slots wrong");

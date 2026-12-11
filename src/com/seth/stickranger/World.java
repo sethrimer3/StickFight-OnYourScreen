@@ -2766,6 +2766,7 @@ final class World {
             }
             if (clear) break;
         }
+        sl.liftOut(this);                                  // stand on any terrain there
         sl.grounded = true;
         sl.pause = 60;
         sl.facing = rnd.nextBoolean() ? 1 : -1;
@@ -2791,6 +2792,7 @@ final class World {
             if (!edgeOn[a.floor]) continue;
             if (far.dead || Math.hypot(far.body.feetX() - a.x, far.body.feetY() - a.y) > 40) break;
         }
+        a.rest(this, true);
         a.dir = rnd.nextBoolean() ? 1 : -1;
         a.facing = a.dir;
         slimes.add(a);
@@ -2802,6 +2804,10 @@ final class World {
         b.w = this;
         b.x = 10 + rnd.nextFloat() * (gw - 20);
         b.y = 10 + rnd.nextFloat() * (gh * 0.5f);
+        for (int k = 0; k < 10 && sand.terrainAt(b.x, b.y); k++) {
+            b.x = 10 + rnd.nextFloat() * (gw - 20);
+            b.y = 10 + rnd.nextFloat() * (gh * 0.5f);
+        }
         b.pickTarget(this);
         b.spawnT = 0;
         bats.add(b);
@@ -3695,8 +3701,11 @@ final class World {
         }
 
         void pickTarget(World w) {
-            tx = 8 + w.rnd.nextFloat() * (w.gw - 16);
-            ty = 8 + w.rnd.nextFloat() * (w.gh - 16);
+            for (int k = 0; k < 10; k++) {                   // somewhere in the open
+                tx = 8 + w.rnd.nextFloat() * (w.gw - 16);
+                ty = 8 + w.rnd.nextFloat() * (w.gh - 16);
+                if (!w.sand.terrainAt(tx, ty)) break;
+            }
             swooping = false;
             if (swoopIn <= 0) swoopIn = 50 * (5 + w.rnd.nextInt(5));
         }
@@ -3725,6 +3734,14 @@ final class World {
             vy += (float) Math.sin(t * 0.25f) * 0.06f;           // fluttery bob
             float s = (float) Math.hypot(vx, vy);
             if (s > max) { vx *= max / s; vy *= max / s; }
+            if (w.sand.terrainCount > 0 && !w.sand.terrainAt(x, y) && w.sand.terrainAt(x + vx, y + vy)) {
+                // terrain ahead: bounce off it and fly somewhere else
+                if (w.sand.terrainAt(x + vx, y)) vx = -vx * 0.5f;
+                if (w.sand.terrainAt(x, y + vy)) vy = -vy * 0.5f;
+                if (w.sand.terrainAt(x + vx, y + vy)) { vx = -vx; vy = -vy; }
+                if (w.sand.terrainAt(x + vx, y + vy)) { vx = vy = 0; }
+                pickTarget(w);
+            }
             x += vx; y += vy;
             if (x < 4) { x = 4; vx = Math.abs(vx); }
             if (x > w.gw - 5) { x = w.gw - 5; vx = -Math.abs(vx); }
@@ -3789,6 +3806,31 @@ final class World {
             if (Math.abs(dbx) > 6 || Math.abs(dby) > 6) return;    // (it wrapped round the path)
             bx += dbx; by += dby; x += dx; y += dy;
             lbx += dbx; lby += dby; lx += dx; ly += dy;
+        }
+
+        float lift;                                        // how far it's up on terrain, off its path
+
+        /** Raise it off its path onto any terrain there; it climbs at once and settles back down. */
+        void rest(World w, boolean snap) {
+            float need = 0;
+            if (w.sand.terrainCount > 0) {
+                int k = 0;
+                while (k < 60 && !clearAt(w, k)) k++;
+                need = k;
+            }
+            float l = snap ? need : Math.max(need, lift - 1.2f);
+            if (l > need && !clearAt(w, l)) l = need;            // settling would put it in an overhang
+            lift = l;
+            bx -= nx * lift; by -= ny * lift; x -= nx * lift; y -= ny * lift;
+        }
+
+        /** Is it out of terrain when raised k px off its path? */
+        private boolean clearAt(World w, float k) {
+            float tx = -ny, ty = nx, r = R0 * 0.75f, ox = -nx * k, oy = -ny * k;
+            return !w.sand.terrainAt(x + ox, y + oy)
+                    && !w.sand.terrainAt(bx + nx * r + tx * r + ox, by + ny * r + ty * r + oy)
+                    && !w.sand.terrainAt(bx + nx * r - tx * r + ox, by + ny * r - ty * r + oy)
+                    && !w.sand.terrainAt(bx + ox, by + oy);
         }
 
         @Override boolean shielded() { return state != WALK; }
@@ -3884,6 +3926,7 @@ final class World {
             if (p < 0) p += L;
             place(w);
             if (!w.edgeOn[floor]) { p = was; dir = -dir; place(w); }     // a side that's switched off: turn back
+            rest(w, false);
             facing = dir;
             roll += dir * speed / R0;
             if (state == ROLL && speed > 1.2f) {
@@ -4022,9 +4065,10 @@ final class World {
                 vy += D[floor][1] * GRAV;
                 float sp = (float) Math.hypot(vx, vy);
                 if (sp > 7) { vx *= 7 / sp; vy *= 7 / sp; }
-                x += vx; y += vy;
-                float lo = w.minC - 1, hiX = w.maxX + 1, hiY = w.maxY + 1;
                 boolean landed = false;
+                if (w.sand.terrainCount > 0) landed = moveThroughTerrain(w);
+                else { x += vx; y += vy; }
+                float lo = w.minC - 1, hiX = w.maxX + 1, hiY = w.maxY + 1;
                 if (x < lo) { x = lo; if (floor == LEFT) landed = true; else vx = -vx * 0.3f; }
                 if (x > hiX) { x = hiX; if (floor == RIGHT) landed = true; else vx = -vx * 0.3f; }
                 if (y < lo) { y = lo; if (floor == TOP) landed = true; else vy = -vy * 0.3f; }
@@ -4051,6 +4095,14 @@ final class World {
                     }
                 }
             }
+            if (grounded && w.sand.terrainCount > 0) {
+                if (w.sand.terrainAt(x, y)) liftOut(w);            // terrain grew under it
+                else if (!onEdge(w) && !w.sand.terrainAt(x + D[floor][0], y + D[floor][1])) {
+                    grounded = false;                              // the ground gave way
+                    hopWind = 0;
+                    vx = vy = 0;
+                }
+            }
             if (grounded) {
                 if (floor == BOTTOM || floor == TOP) x = Math.max(w.minC + 4, Math.min(w.maxX - 4, x));
                 else y = Math.max(w.minC + 4, Math.min(w.maxY - 4, y));
@@ -4061,6 +4113,50 @@ final class World {
             sq += sqv;
             if (sq < -0.5f) sq = -0.5f;
             if (sq > 0.4f) sq = 0.4f;
+        }
+
+        /** Standing on its screen edge (not on terrain)? */
+        boolean onEdge(World w) {
+            switch (floor) {
+                case BOTTOM: return y >= w.maxY + 0.5f;
+                case TOP: return y <= w.minC - 0.5f;
+                case RIGHT: return x >= w.maxX + 0.5f;
+                default: return x <= w.minC - 0.5f;
+            }
+        }
+
+        /** Step up out of solid terrain, away from its floor. */
+        void liftOut(World w) {
+            for (int k = 0; k < 60 && w.sand.terrainAt(x, y); k++) { x -= D[floor][0]; y -= D[floor][1]; }
+        }
+
+        /**
+         * One flight step in pixel-sized bits so it can't tunnel: falling onto
+         * terrain lands it, hitting terrain any other way bounces it off.
+         */
+        private boolean moveThroughTerrain(World w) {
+            int n = Math.max(1, (int) Math.ceil(Math.max(Math.abs(vx), Math.abs(vy))));
+            for (int k = 0; k < n; k++) {
+                float sx = vx / n, sy = vy / n;
+                boolean wasIn = w.sand.terrainAt(x, y);
+                if (wasIn || !w.sand.terrainAt(x + sx, y + sy)) {         // free (or already stuck: let it out)
+                    x += sx; y += sy;
+                    continue;
+                }
+                float down = vx * D[floor][0] + vy * D[floor][1];
+                if (down > 0) {
+                    // falling onto it: land on top
+                    x += sx; y += sy;
+                    liftOut(w);
+                    return true;
+                }
+                // a hillside or an overhang: knock it back off the way it hit
+                if (w.sand.terrainAt(x + sx, y)) vx = -vx * 0.3f;
+                if (w.sand.terrainAt(x, y + sy)) vy = -vy * 0.3f;
+                if (!w.sand.terrainAt(x + sx, y) && !w.sand.terrainAt(x, y + sy)) { vx = -vx * 0.3f; vy = -vy * 0.3f; }
+                return false;
+            }
+            return false;
         }
 
         private void launch(World w) {
