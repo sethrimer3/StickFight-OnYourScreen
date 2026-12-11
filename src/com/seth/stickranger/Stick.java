@@ -177,7 +177,8 @@ final class Stick {
     int rayStart = -1;           // deadTimer when the god rays began (-1: not yet)
     float rayX, rayY;            // where he comes back
     int rayEdge;
-    int raysAfter = 0;           // fade-out ticks left after respawn
+    int raysAfter = 0;           // fade-out ticks left after respawn (or a level up)
+    boolean raysFollow;          // level-up rays: the light follows him while it fades
 
     boolean hidden() { return dead; }
 

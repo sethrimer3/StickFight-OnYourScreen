@@ -338,7 +338,15 @@ final class World {
         if (s.rangedCd > 0) s.rangedCd--;
         if (s.barTimer > 0) s.barTimer--;
         if (s.hurtFlash > 0) s.hurtFlash--;
-        if (s.raysAfter > 0) s.raysAfter--;
+        if (s.raysAfter > 0) {
+            s.raysAfter--;
+            if (s.raysFollow) {                       // level-up light stays over him as he moves
+                if (s.attached) s.rayEdge = s.edge;
+                s.rayX = s.body.feetX();
+                s.rayY = s.body.feetY();
+                if (s.raysAfter == 0) s.raysFollow = false;
+            }
+        }
         if (s.muzzle > 0) s.muzzle--;
         if (s.healCd > 0) s.healCd--;
         if (levelsOn) levelTick(s);
@@ -1535,6 +1543,8 @@ final class World {
     /** He falls apart: every bone becomes its own little rigid stick, flung outward. */
     void die(Stick s) {
         s.clearStuns();
+        s.raysFollow = false;
+        s.raysAfter = 0;
         s.deaths++;
         if (s.lastBy != null && s.lastBy != s && s.lastBy.team != s.team
                 && clock - s.lastByClock < 250 && men.contains(s.lastBy)) {
@@ -1612,6 +1622,7 @@ final class World {
             if (t >= 1) {
                 spawnMan(s, s.rayX, s.rayY, s.rayEdge);
                 s.raysAfter = Stick.RAYS_AFTER;
+                s.raysFollow = false;
                 sparks(s.waistX(), s.waistY(), D[s.edge][0], D[s.edge][1], RAY);
             }
             return;
@@ -2742,7 +2753,7 @@ final class World {
             int rt = s.deadTimer - s.rayStart;
             strength = Math.min(1f, rt / 20f);
         } else if (!s.dead && s.raysAfter > 0) {
-            strength = s.raysAfter / (float) Stick.RAYS_AFTER;
+            strength = s.raysFollow ? Math.min(1f, s.raysAfter / 30f) : s.raysAfter / (float) Stick.RAYS_AFTER;
         } else return;
         float upX = -D[s.rayEdge][0], upY = -D[s.rayEdge][1];
         float px = -upY, py = upX;
@@ -2882,6 +2893,7 @@ final class World {
 
     // ================= levels =================
     static final int LEVEL_GOLD = 0xFFFFD84A;
+    static final int LEVEL_RAYS = 75;               // 1.5 s of light on a level up
     static final float LEVEL_STEP = 1.10f, LEVEL_RARE = 0.10f;
 
     void setLevels(boolean on) {
@@ -2986,6 +2998,12 @@ final class World {
         s.barTimer = Stick.BAR_TICKS;
         s.levelFlash = 40;
         if (!s.dead) {
+            // god rays shine down on him, as when he comes back to life
+            s.rayEdge = s.attached ? s.edge : BOTTOM;
+            s.rayX = s.body.feetX();
+            s.rayY = s.body.feetY();
+            s.raysAfter = LEVEL_RAYS;
+            s.raysFollow = true;
             for (int k = 0; k < 14; k++) {   // a little shower of gold
                 Particle p = new Particle();
                 p.x = s.neckX() + (rnd.nextFloat() - 0.5f) * 8;
