@@ -11,6 +11,9 @@ import java.util.Random;
  *  - STEAM rises away from its surface, drifting, and thins out.
  *  - FIRE (burning embers) settles like powder and burns for a while. It
  *    hurts stickmen and slimes of other teams standing in it.
+ *  - FLAME is fire as pixels: each one rises and flickers on its own short,
+ *    random lifespan, cooling from white-yellow to orange, red and smoke.
+ *    Fire attacks break into it when they hit or burn out.
  *
  * Fire touching water turns both into steam. Sand and walls are solid to all
  * of it; sand landing in a puddle pushes the water up out of the way.
@@ -19,8 +22,8 @@ import java.util.Random;
  * Drops with real velocity; they join the grid where they land.
  */
 final class Fluid {
-    static final byte NONE = 0, WATER = 1, STEAM = 2, FIRE = 3;
-    static final int MAX_CELLS = 2600, MAX_DROPS = 700;
+    static final byte NONE = 0, WATER = 1, STEAM = 2, FIRE = 3, FLAME = 4, BLUE_FLAME = 5;
+    static final int MAX_CELLS = 2600, MAX_DROPS = 900;
     static final int[] DX = Sand.DX, DY = Sand.DY, TX = Sand.TX, TY = Sand.TY;
 
     // colours
@@ -164,8 +167,7 @@ final class Fluid {
     void tick() {
         if (gw == 0) return;
         tickNo++;
-        tickDrops();
-        if (occN == 0) return;
+        if (occN == 0) { tickDrops(); burnThings(); return; }
         int n = occN;
         int[] cur = occ;
         occ = nextOcc;
@@ -176,10 +178,11 @@ final class Fluid {
         for (int k = 0; k < n; k++) {
             int i = cur[fwd ? k : n - 1 - k];
             if (type[i] == NONE) continue;
-            if (stamp[i] == tickNo) { push(i); continue; }       // already moved this tick
+            if (stamp[i] == tickNo) continue;          // moved here this tick: already in the new list
             int j = step(i);
             if (j >= 0) { stamp[j] = tickNo; push(j); }
         }
+        tickDrops();                                       // landing drops join the new list
         burnThings();
     }
 
@@ -209,6 +212,7 @@ final class Fluid {
             return fall(i, x, y, e, false);
         }
         if (t == WATER) return fall(i, x, y, e, true);
+        if (t == FLAME || t == BLUE_FLAME) return flame(i, x, y, e);
         return rise(i, x, y, e);
     }
 
@@ -249,6 +253,44 @@ final class Fluid {
         }
         if (!in(x + ux, y + uy)) { clear(i); return -1; }   // reached the far side of the screen
         return i;
+    }
+
+    /** A flame pixel: shoots up away from its surface, licking side to side; water puts it out. */
+    private int flame(int i, int x, int y, int e) {
+        for (int d = 0; d < 4; d++) {
+            int nx = x + DX[d], ny = y + DY[d];
+            if (in(nx, ny) && type[ny * gw + nx] == WATER) {
+                if (rnd.nextBoolean()) toSteam(ny * gw + nx);
+                clear(i);
+                return -1;
+            }
+        }
+        if (rnd.nextInt(5) == 0) return i;               // a flicker in place
+        int ux = -DX[e], uy = -DY[e], tx = TX[e], ty = TY[e];
+        int s = rnd.nextBoolean() ? 1 : -1;
+        int[][] tries = rnd.nextInt(3) == 0
+                ? new int[][]{{ux + tx * s, uy + ty * s}, {ux, uy}, {tx * s, ty * s}}
+                : new int[][]{{ux, uy}, {ux + tx * s, uy + ty * s}, {ux - tx * s, uy - ty * s}, {tx * s, ty * s}};
+        for (int[] d : tries) {
+            if (free(x + d[0], y + d[1])) return move(i, (y + d[1]) * gw + x + d[0]);
+        }
+        if (!in(x + ux, y + uy)) { clear(i); return -1; }
+        return i;
+    }
+
+    /**
+     * Fire breaking up into n flame pixels at (x, y), flung at (vx, vy) give or
+     * take `spread`, rising from surface e. Each gets its own short lifespan.
+     */
+    void flames(float x, float y, int n, float vx, float vy, float spread, int e) { flames(x, y, n, vx, vy, spread, e, false); }
+
+    void flames(float x, float y, int n, float vx, float vy, float spread, int e, boolean blue) {
+        for (int k = 0; k < n; k++) {
+            Drop d = drop(x + (rnd.nextFloat() - 0.5f) * 2, y + (rnd.nextFloat() - 0.5f) * 2,
+                    vx + (rnd.nextFloat() - 0.5f) * spread * 2, vy + (rnd.nextFloat() - 0.5f) * spread * 2,
+                    blue ? BLUE_FLAME : FLAME, e, World.NO_TEAM);
+            if (d != null) d.maxLife = 6 + rnd.nextInt(10) + (rnd.nextInt(3) == 0 ? rnd.nextInt(20) : 0);
+        }
     }
 
     private int move(int from, int to) {
@@ -309,6 +351,20 @@ final class Fluid {
         for (int k = drops.size() - 1; k >= 0; k--) {
             Drop d = drops.get(k);
             d.life++;
+            if (d.type == FLAME || d.type == BLUE_FLAME) {
+                // flung out, then the flame slows and starts to climb
+                d.vx = d.vx * 0.86f - DX[d.home] * 0.07f;
+                d.vy = d.vy * 0.86f - DY[d.home] * 0.07f;
+                d.x += d.vx; d.y += d.vy;
+                int cx = Math.round(d.x), cy = Math.round(d.y);
+                if (!in(cx, cy) || solid(cx, cy)) { drops.remove(k); continue; }
+                if (d.life > 3 + (d.maxLife & 3)) {
+                    if (type[cy * gw + cx] == WATER) toSteam(cy * gw + cx);
+                    else place(cx, cy, d.type, d.home, Math.max(3, d.maxLife), World.NO_TEAM, null);
+                    drops.remove(k);
+                }
+                continue;
+            }
             if (d.type == STEAM) {
                 d.vx = d.vx * 0.93f - DX[d.home] * 0.03f;
                 d.vy = d.vy * 0.93f - DY[d.home] * 0.03f;
@@ -383,6 +439,8 @@ final class Fluid {
             } else if (t == STEAM) {
                 int a = Math.min(150, 40 + life[i] * 2);
                 w.blend(x, y, (a << 24) | STEAM_RGB);
+            } else if (t == FLAME || t == BLUE_FLAME) {
+                w.blend(x, y, flameColor(life[i], t == BLUE_FLAME));
             } else {
                 int f = (x * 13 + y * 7 + clock / 2) % 5;
                 w.put(x, y, Bend.FIRE_PAL[f < 2 ? 2 : f < 4 ? 3 : 4]);
@@ -392,14 +450,27 @@ final class Fluid {
             int x = Math.round(d.x), y = Math.round(d.y);
             if (d.type == WATER) w.put(x, y, (d.life / 3) % 2 == 0 ? WATER_PAL[3] : WATER_PAL[2]);
             else if (d.type == FIRE) w.put(x, y, Bend.FIRE_PAL[3 + (d.life / 2) % 2]);
+            else if (d.type == FLAME || d.type == BLUE_FLAME) w.blend(x, y, flameColor(d.maxLife + 4, d.type == BLUE_FLAME));
             else w.blend(x, y, (130 << 24) | STEAM_RGB);
         }
+    }
+
+    /** A flame pixel's colour by how much life it has left: it cools as it rises. */
+    static int flameColor(int life, boolean blue) {
+        int[] pal = blue ? World.BLUE_FLAME : Bend.FIRE_PAL;    // both run dark to white-hot
+        int[] smoke = blue ? World.BLUE_SMOKE : Bend.FIRE_SMOKE;
+        if (life > 22) return pal[4];
+        if (life > 15) return pal[3];
+        if (life > 9) return pal[2];
+        if (life > 5) return pal[1];
+        if (life > 2) return 0xC0000000 | (smoke[2] & 0xFFFFFF);
+        return 0x70000000 | (smoke[1] & 0xFFFFFF);
     }
 
     static final class Drop {
         Stick owner = World.src;
         float x, y, vx, vy;
         byte type, home;
-        int team, life;
+        int team, life, maxLife;
     }
 }

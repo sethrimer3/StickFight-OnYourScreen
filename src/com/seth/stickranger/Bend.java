@@ -1237,6 +1237,7 @@ final class Bend {
         f.vx = (float) Math.cos(a) * 4.4f * s.mProjSpeed; f.vy = (float) Math.sin(a) * 4.4f * s.mProjSpeed;
         f.team = s.team;
         f.life = 60;
+        f.home = s.attached ? s.edge : World.BOTTOM;
         fireballs.add(f);
     }
 
@@ -1632,21 +1633,16 @@ final class Bend {
                 else if (blocks(f.x, f.y, f.team, 2)) hit = true;
                 else if (w.fluid.count() > 0 && w.fluid.wet(f.x, f.y)) hit = true;      // doused
             }
-            // a tail of fire
-            World.Puff p = new World.Puff();
-            p.x = f.x - f.vx * 0.5f; p.y = f.y - f.vy * 0.5f;
-            p.vx = -f.vx * 0.12f + (rnd.nextFloat() - 0.5f) * 0.4f;
-            p.vy = -f.vy * 0.12f + (rnd.nextFloat() - 0.5f) * 0.4f;
-            p.life = 10 + rnd.nextInt(6);
-            p.size = 0.14f + rnd.nextFloat() * 0.08f;
-            p.orange = true;
-            p.team = f.team;
-            w.puffs.add(p);
+            // a tail of fire pixels, each burning out on its own and rising
+            w.fluid.flames(f.x - f.vx * 0.5f, f.y - f.vy * 0.5f, 2, -f.vx * 0.15f, -f.vy * 0.15f, 0.3f, f.home);
             if (!hit && (f.x < 0 || f.x > w.gw - 1 || f.y < 0 || f.y > w.gh - 1 || --f.life <= 0)) hit = true;
             if (hit) {
                 if (w.fluid.heat(f.x, f.y, 3)) w.fluid.steam(f.x, f.y, 4, nearestEdge(f.x, f.y));
                 w.sand.blast(World.clampF(f.x, 0, w.gw - 1), World.clampF(f.y, 0, w.gh - 1), 2, 1.5f);
-                for (int k = 0; k < 12; k++) {
+                // it bursts into flame pixels that scatter and climb...
+                w.fluid.flames(World.clampF(f.x, 0, w.gw - 1), World.clampF(f.y, 0, w.gh - 1), 22,
+                        f.vx * 0.15f, f.vy * 0.15f, 1.3f, f.home);
+                for (int k = 0; k < 5; k++) {                     // ...round a short-lived hot core
                     World.Puff q = new World.Puff();
                     float a = rnd.nextFloat() * 6.28f, v = 0.5f + rnd.nextFloat() * 1.2f;
                     q.x = World.clampF(f.x, 0, w.gw - 1); q.y = World.clampF(f.y, 0, w.gh - 1);
@@ -1655,7 +1651,7 @@ final class Bend {
                     q.size = 0.18f + rnd.nextFloat() * 0.12f;
                     q.orange = true;
                     q.team = f.team;
-                    q.ember = k % 5 == 0;
+                    q.ember = k == 0;
                     w.puffs.add(q);
                 }
                 fireballs.remove(i);
@@ -1767,6 +1763,7 @@ final class Bend {
             if (l.fire) {
                 // it bursts: a ball of flame, and burning embers raining down
                 splash(l.team, x, y, 9, DMG_BOMB, 2f, upX, upY, 0.8f);
+                w.fluid.flames(x, y, 34, upX * 0.6f, upY * 0.6f, 1.6f, l.home);
                 if (w.fluid.heat(x, y, 4)) w.fluid.steam(x, y, 6, l.home);
                 w.sand.blast(x, y, 3, 2f);
                 for (int k = 0; k < 16; k++) {
@@ -1883,6 +1880,10 @@ final class Bend {
             w.puffs.add(p);
         }
         hitAround(s, cx, cy, 20, DMG_RING, 3.2f);
+        for (int k = 0; k < 36; k++) {                         // and a ring of flame pixels flung out with it
+            float a = rnd.nextFloat() * 6.28f, v = 1.2f + rnd.nextFloat() * 1.4f;
+            w.fluid.flames(cx, cy, 1, (float) Math.cos(a) * v, (float) Math.sin(a) * v, 0.2f, s.attached ? s.edge : World.BOTTOM);
+        }
         if (w.fluid.heat(cx, cy, 10)) w.fluid.steam(cx, cy, 8, s.attached ? s.edge : World.BOTTOM);
         w.sand.blast(cx, cy, 6, 1.5f);
     }
@@ -1927,6 +1928,12 @@ final class Bend {
                 p.orange = true;
                 p.jet = true;                    // the wall itself does the burning, below
                 w.puffs.add(p);
+            }
+            // flame pixels climbing off it
+            if (h > 2) for (int k = 0; k < 2; k++) {
+                float along = rnd.nextFloat() * h, sideways = (rnd.nextFloat() - 0.5f) * 5;
+                w.fluid.flames(fw.x + upX * along + tx * sideways, fw.y + upY * along + ty * sideways, 1,
+                        upX * 0.5f, upY * 0.5f, 0.25f, fw.edge);
             }
             // anything foreign inside it burns
             for (Stick o : w.men) {
@@ -2325,7 +2332,7 @@ final class Bend {
     static final class Fireball {
         Stick owner = World.src;
         float x, y, vx, vy;
-        int team, life;
+        int team, life, home;
     }
 
     static final class Bolt {

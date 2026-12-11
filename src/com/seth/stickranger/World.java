@@ -1773,6 +1773,14 @@ final class World {
         }
     }
 
+    /** The surface whose "up" is (ux, uy): fire rises away from it. (0, 0) counts as the floor. */
+    static int edgeForUp(float ux, float uy) {
+        if (ux < -0.5f) return RIGHT;
+        if (ux > 0.5f) return LEFT;
+        if (uy > 0.5f) return TOP;
+        return BOTTOM;
+    }
+
     /** Which way to walk along the perimeter to reach the top edge soonest. */
     int dirToTop(Stick s) {
         switch (s.edge) {
@@ -2110,20 +2118,32 @@ final class World {
             Puff p = puffs.get(i);
             src = p.owner;
             p.age += 1;
-            if (p.age >= p.life) { puffs.remove(i); continue; }
+            boolean fiery = p.orange || !p.jet;                 // fire and the blue flames (not jet exhaust)
+            if (p.age >= p.life) {
+                // a burnt-out puff breaks up into flame pixels that rise and die on their own
+                if (fiery && fluid.count() < 1500) fluid.flames(p.x, p.y, 1 + rnd.nextInt(2), p.vx * 0.5f, p.vy * 0.5f, 0.35f,
+                        edgeForUp(p.upX, p.upY), !p.orange);
+                puffs.remove(i);
+                continue;
+            }
+            if (fiery && p.age > p.life * 0.6f && rnd.nextInt(7) == 0 && fluid.count() < 1500)
+                fluid.flames(p.x, p.y, 1, p.vx * 0.4f, p.vy * 0.4f, 0.3f, edgeForUp(p.upX, p.upY), !p.orange);
             p.x += p.vx; p.y += p.vy;
             // fire slows and billows as it spreads, and rises away from the surface
             float drag = p.ember ? 0.990f : 0.984f;
             p.vx *= drag; p.vy *= drag;
             if (!p.ember) { p.vx += p.upX * 0.01f; p.vy += p.upY * 0.01f; }
-            if (bend.blocks(p.x, p.y, p.team, 0.02f)) { p.x -= p.vx; p.y -= p.vy; p.vx *= -0.2f; p.vy *= -0.2f; }
+            if (bend.blocks(p.x, p.y, p.team, 0.02f)) {
+                p.x -= p.vx; p.y -= p.vy; p.vx *= -0.2f; p.vy *= -0.2f;
+                if (fiery && rnd.nextInt(3) == 0) fluid.flames(p.x, p.y, 1, 0, 0, 0.5f, edgeForUp(p.upX, p.upY), !p.orange);   // splashing off a wall
+            }
             if (p.x < 0 || p.x > gw - 1) { p.x = Math.max(0, Math.min(gw - 1, p.x)); p.vx = 0; }
             if (p.y < 0 || p.y > gh - 1) { p.y = Math.max(0, Math.min(gh - 1, p.y)); p.vy = 0; }
 
             float k = p.age / p.life;
             if (p.ember || p.jet || k >= 0.62f) continue;          // only the hot part of the jet burns
             if (p.orange && fluid.occN > 0 && ((i + clock) & 1) == 0 && fluid.heat(p.x, p.y, 1, false))
-                fluid.steam(p.x, p.y, 1, p.upX < -0.5f ? RIGHT : p.upX > 0.5f ? LEFT : p.upY > 0.5f ? TOP : BOTTOM);
+                fluid.steam(p.x, p.y, 1, edgeForUp(p.upX, p.upY));
             float r = puffRadius(p) + 1.5f;
             for (Bat b : bats) {
                 if (b.burnCd <= 0 && Math.hypot(b.x - p.x, b.y - p.y) < r + 2) { b.damage(FLAME_DMG); b.burnCd = FLAME_BURN_CD; }
