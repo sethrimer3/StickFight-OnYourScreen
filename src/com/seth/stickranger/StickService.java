@@ -41,6 +41,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
     static final String ACTION_BAT = "com.seth.stickranger.BAT";
     static final String ACTION_RESET = "com.seth.stickranger.RESET";
     static final String ACTION_TERRAIN = "com.seth.stickranger.TERRAIN";
+    static final String ACTION_ARMADILLO = "com.seth.stickranger.ARMADILLO";
     static final String PREFS = "stick", KEY_COUNT = "count", KEY_SPAWN = "spawnMult",
             KEY_RESPAWN = "respawnIdx", KEY_TEAM = "team", KEY_PVP = "pvpPct",
             KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class", KEY_LEVELS = "levels", KEY_MAX_ENEMIES = "maxEnemies",
@@ -106,6 +107,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         }
         if (ACTION_SLIME.equals(a)) world.spawnSlime();
         if (ACTION_BAT.equals(a)) world.spawnBat();
+        if (ACTION_ARMADILLO.equals(a)) world.spawnArmadillo();
         if (ACTION_RESET.equals(a)) world.resetRound();
         if (ACTION_TERRAIN.equals(a)) world.newTerrain();
         return START_STICKY;

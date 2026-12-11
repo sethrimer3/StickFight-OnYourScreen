@@ -52,61 +52,30 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(px(16), px(28), px(16), px(28));
-
-        // ---- header ----
-        TextView title = text("Stick Ranger", 28, TEXT);
+        // ---- header above the tabs (like the desktop's buttons above its tabs) ----
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(px(16), px(20), px(16), px(4));
+        TextView title = text("Stick Ranger", 24, TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        root.addView(title);
-        TextView sub = text("Pixel stickmen that live on the edges of your screen.", 14, MUTED);
-        sub.setPadding(0, px(2), 0, px(16));
-        root.addView(sub);
-
+        header.addView(title);
+        TextView sub = text("Pixel stickmen that live on the edges of your screen.", 13, MUTED);
+        sub.setPadding(0, px(2), 0, px(12));
+        header.addView(sub);
         LinearLayout actions = row();
         TextView start = button("Start", true);
         start.setOnClickListener(v -> startStickmen());
         TextView stop = button("Stop", false);
         stop.setOnClickListener(v -> stopService(new Intent(this, StickService.class)));
+        TextView reset = button("Reset round", false);
+        reset.setOnClickListener(v -> sendAction(StickService.ACTION_RESET));
         actions.addView(start, weighted(px(8)));
-        actions.addView(stop, weighted(0));
-        root.addView(actions);
-        root.addView(space(16));
+        actions.addView(stop, weighted(px(8)));
+        actions.addView(reset, weighted(0));
+        header.addView(actions);
 
-        // ---- world ----
-        LinearLayout world = card("World");
-        slider(world, "Time speed", 0, 10, prefs.getInt(StickService.KEY_SPEED, 10),
-                v -> v * 10 + "%", v -> prefs.edit().putInt(StickService.KEY_SPEED, v).apply());
-        slider(world, "Enemy spawn rate", 0, 50, prefs.getInt(StickService.KEY_SPAWN, 1),
-                v -> v == 0 ? "None" : v + "×", v -> prefs.edit().putInt(StickService.KEY_SPAWN, v).apply());
-        slider(world, "Max enemies at once", 1, 100, prefs.getInt(StickService.KEY_MAX_ENEMIES, 8),
-                v -> String.valueOf(v), v -> prefs.edit().putInt(StickService.KEY_MAX_ENEMIES, v).apply());
-        slider(world, "Respawn", 0, StickService.RESPAWN_SECONDS.length - 1,
-                prefs.getInt(StickService.KEY_RESPAWN, StickService.RESPAWN_DEFAULT),
-                v -> StickService.RESPAWN_SECONDS[v] == 0 ? "Off" : StickService.RESPAWN_SECONDS[v] + " s",
-                v -> prefs.edit().putInt(StickService.KEY_RESPAWN, v).apply());
-        slider(world, "Stickman vs stickman damage", 1, 20,
-                prefs.getInt(StickService.KEY_PVP, StickService.PVP_DEFAULT_PCT) / 5,
-                v -> v * 5 + "%", v -> prefs.edit().putInt(StickService.KEY_PVP, v * 5).apply());
-        chipRow(world, "Level ups", new String[]{"Off", "On"}, null, prefs.getInt(StickService.KEY_LEVELS, 0),
-                i -> prefs.edit().putInt(StickService.KEY_LEVELS, i).apply());
-        root.addView(world);
-
-        // ---- rounds ----
-        LinearLayout rounds = card("Rounds");
-        rounds.addView(text("Free play is the endless fight. The others keep score and end the round: first to the KOs to win, "
-                + "or when the clock runs out, most KOs or most damage. Then a podium, the scores, graphs and a timeline of the "
-                + "round (tap to skip). With respawn off, the last one standing wins. Put two or more stickmen on one team for a "
-                + "team battle: teammates share one score.", 14, MUTED));
-        chipRow(rounds, "Ruleset", new String[]{"Free play", "First to N KOs", "Timed: KOs", "Timed: damage"}, null,
-                prefs.getInt(StickService.KEY_RULE, Round.FREE), i -> prefs.edit().putInt(StickService.KEY_RULE, i).apply());
-        slider(rounds, "KOs to win", 1, 20, prefs.getInt(StickService.KEY_KOS, 3),
-                v -> String.valueOf(v), v -> prefs.edit().putInt(StickService.KEY_KOS, v).apply());
-        slider(rounds, "Round length", 1, 15, prefs.getInt(StickService.KEY_ROUND_MIN, 3),
-                v -> v + " min", v -> prefs.edit().putInt(StickService.KEY_ROUND_MIN, v).apply());
-        root.addView(rounds);
-
+        // ================= Screen =================
+        LinearLayout screenPage = page();
         // ---- sides of the screen ----
         LinearLayout sides = card("Sides of the screen");
         sides.addView(text("Stickmen walk, stand and fight on the sides that are ticked.", 14, MUTED));
@@ -131,7 +100,7 @@ public class MainActivity extends Activity {
         sides.addView(sideRow);
         chipRow(sides, "Stay on the side I put them on", new String[]{"Off", "On"}, null, prefs.getInt(StickService.KEY_STAYPUT, 1),
                 i -> prefs.edit().putInt(StickService.KEY_STAYPUT, i).apply());
-        root.addView(sides);
+        screenPage.addView(sides);
 
         // ---- terrain ----
         LinearLayout terrain = card("Terrain");
@@ -181,28 +150,78 @@ public class MainActivity extends Activity {
         TextView newLand = button("New landscape", false);
         newLand.setOnClickListener(v -> sendAction(StickService.ACTION_TERRAIN));
         terrain.addView(newLand);
-        root.addView(terrain);
+        screenPage.addView(terrain);
 
-        // ---- stickmen ----
-        for (int slot = 0; slot < 4; slot++) root.addView(slotCard(slot));
+        LinearLayout time = card("Time");
+        slider(time, "Time speed", 0, 10, prefs.getInt(StickService.KEY_SPEED, 10),
+                v -> v * 10 + "%", v -> prefs.edit().putInt(StickService.KEY_SPEED, v).apply());
+        screenPage.addView(time);
+
+        // ================= Stickmen =================
+        LinearLayout stickPage = page();
+        // ---- rounds ----
+        LinearLayout rounds = card("Rounds");
+        rounds.addView(text("Free play is the endless fight. The others keep score and end the round: first to the KOs to win, "
+                + "or when the clock runs out, most KOs or most damage. Then a podium, the scores, graphs and a timeline of the "
+                + "round (tap to skip). With respawn off, the last one standing wins. Put two or more stickmen on one team for a "
+                + "team battle: teammates share one score.", 14, MUTED));
+        chipRow(rounds, "Ruleset", new String[]{"Free play", "First to N KOs", "Timed: KOs", "Timed: damage"}, null,
+                prefs.getInt(StickService.KEY_RULE, Round.FREE), i -> prefs.edit().putInt(StickService.KEY_RULE, i).apply());
+        slider(rounds, "KOs to win", 1, 20, prefs.getInt(StickService.KEY_KOS, 3),
+                v -> String.valueOf(v), v -> prefs.edit().putInt(StickService.KEY_KOS, v).apply());
+        slider(rounds, "Round length", 1, 15, prefs.getInt(StickService.KEY_ROUND_MIN, 3),
+                v -> v + " min", v -> prefs.edit().putInt(StickService.KEY_ROUND_MIN, v).apply());
+        stickPage.addView(rounds);
+
+        LinearLayout fighting = card("Fighting");
+        slider(fighting, "Respawn", 0, StickService.RESPAWN_SECONDS.length - 1,
+                prefs.getInt(StickService.KEY_RESPAWN, StickService.RESPAWN_DEFAULT),
+                v -> StickService.RESPAWN_SECONDS[v] == 0 ? "Off" : StickService.RESPAWN_SECONDS[v] + " s",
+                v -> prefs.edit().putInt(StickService.KEY_RESPAWN, v).apply());
+        slider(fighting, "Stickman vs stickman damage", 1, 20,
+                prefs.getInt(StickService.KEY_PVP, StickService.PVP_DEFAULT_PCT) / 5,
+                v -> v * 5 + "%", v -> prefs.edit().putInt(StickService.KEY_PVP, v * 5).apply());
+        chipRow(fighting, "Level ups: kills make them stronger", new String[]{"Off", "On"}, null,
+                prefs.getInt(StickService.KEY_LEVELS, 0), i -> prefs.edit().putInt(StickService.KEY_LEVELS, i).apply());
+        stickPage.addView(fighting);
+
+        for (int slot = 0; slot < 4; slot++) stickPage.addView(slotCard(slot));
         refreshSlots();
 
-        // ---- spawn now ----
+        // ================= Enemies =================
+        LinearLayout enemyPage = page();
+        LinearLayout spawning = card("Spawning");
+        slider(spawning, "Enemy spawn rate", 0, 50, prefs.getInt(StickService.KEY_SPAWN, 1),
+                v -> v == 0 ? "None" : v + "×", v -> prefs.edit().putInt(StickService.KEY_SPAWN, v).apply());
+        slider(spawning, "Max enemies at once", 1, 100, prefs.getInt(StickService.KEY_MAX_ENEMIES, 8),
+                v -> String.valueOf(v), v -> prefs.edit().putInt(StickService.KEY_MAX_ENEMIES, v).apply());
+        enemyPage.addView(spawning);
+
         LinearLayout spawn = card("Spawn now");
         LinearLayout spawnRow = row();
         TextView slime = button("Slime", false);
         slime.setOnClickListener(v -> sendAction(StickService.ACTION_SLIME));
         TextView bat = button("Bat", false);
         bat.setOnClickListener(v -> sendAction(StickService.ACTION_BAT));
+        TextView armadillo = button("Armadillo", false);
+        armadillo.setOnClickListener(v -> sendAction(StickService.ACTION_ARMADILLO));
         spawnRow.addView(slime, weighted(px(8)));
-        spawnRow.addView(bat, weighted(0));
+        spawnRow.addView(bat, weighted(px(8)));
+        spawnRow.addView(armadillo, weighted(0));
         spawn.addView(spawnRow);
-        spawn.addView(space(10));
-        TextView reset = button("Reset round", false);
-        reset.setOnClickListener(v -> sendAction(StickService.ACTION_RESET));
-        spawn.addView(reset);
-        root.addView(spawn);
+        enemyPage.addView(spawn);
 
+        LinearLayout bestiary = card("The enemies");
+        bestiary.addView(text(
+                "• Slimes hop along the edges and bump into stickmen.\n"
+                + "• Bats fly anywhere and swoop at stickmen.\n"
+                + "• Armadillos trundle along the edges, then curl into an armoured ball and roll fast round the screen, "
+                + "bowling stickmen over. Curled up they can't be hurt: hit them while they're walking.\n"
+                + "• Every enemy hurts every team. With level ups on, every 5 enemies killed is a level.", 14, MUTED));
+        enemyPage.addView(bestiary);
+
+        // ================= Help =================
+        LinearLayout helpPage = page();
         // ---- how it works ----
         LinearLayout help = card("How it works");
         help.addView(text(
@@ -214,42 +233,51 @@ public class MainActivity extends Activity {
                 + "• Level ups (if on): every stickman kill, or every 5 slimes, bats or armadillos, levels him up. His level shows by his health bar, and a random stat of his weapon gets 10% better: damage, attack speed, projectile speed, sword length or healing. One time in ten it's a rare upgrade, like an extra arrow, star, bullet or flame per shot.\n"
                 + "• Melee can be fists (burning trails), fists and kicks (combos), or none: with no ranged weapon either, he's a training dummy.\n"
                 + "• Armadillos roll round the edges bowling stickmen over; curled up they can't be hurt.\n"
-                + "• A fallen stickman breaks apart; when he respawns, light shines down and his pieces fly back together.",
+                + "• A fallen stickman breaks apart; when he respawns, light shines down and his pieces fly back together."
+                + "\n• Reset round puts everyone back on their feet and wipes levels, stats and the screen.\n"
+                + "• The Stats tab shows levels, damage, kills and deaths, the level-up boons, and graphs.",
                 14, MUTED));
-        root.addView(help);
+        helpPage.addView(help);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
-        scroll.setFillViewport(true);
-        scroll.addView(root);
-
-        // ---- Settings / Stats tabs ----
+        // ================= tabs =================
         stats = new PhoneStats(this);
-        ScrollView statsScroll = new ScrollView(this);
-        statsScroll.setBackgroundColor(BG);
-        statsScroll.setFillViewport(true);
-        statsScroll.addView(stats.root);
-        statsScroll.setVisibility(View.GONE);
-        settingsPage = scroll;
-        statsPage = statsScroll;
-        LinearLayout tabs = row();
-        tabs.setPadding(px(16), px(14), px(16), px(4));
-        tabSettings = button("Settings", true);
-        tabStats = button("Stats", false);
-        tabSettings.setOnClickListener(v -> showStats(false));
-        tabStats.setOnClickListener(v -> showStats(true));
-        tabs.addView(tabSettings, weighted(px(8)));
-        tabs.addView(tabStats, weighted(0));
+        String[] tabNames = {"Screen", "Stickmen", "Enemies", "Stats", "Help"};
+        View[] content = {screenPage, stickPage, enemyPage, stats.root, helpPage};
         android.widget.FrameLayout pages = new android.widget.FrameLayout(this);
-        pages.addView(scroll);
-        pages.addView(statsScroll);
+        LinearLayout tabBar = row();
+        tabBar.setPadding(px(12), px(12), px(12), px(8));
+        tabViews = new TextView[tabNames.length];
+        pageViews = new View[tabNames.length];
+        for (int i = 0; i < tabNames.length; i++) {
+            ScrollView sv = new ScrollView(this);
+            sv.setBackgroundColor(BG);
+            sv.setFillViewport(true);
+            sv.addView(content[i]);
+            pages.addView(sv);
+            pageViews[i] = sv;
+            TextView t = text(tabNames[i], 13, TEXT);
+            t.setGravity(Gravity.CENTER);
+            t.setSingleLine(true);
+            t.setPadding(px(2), px(10), px(2), px(10));
+            t.setClickable(true);
+            final int idx = i;
+            t.setOnClickListener(v -> showTab(idx));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < tabNames.length - 1) lp.rightMargin = px(4);
+            tabBar.addView(t, lp);
+            tabViews[i] = t;
+        }
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setBackgroundColor(BG);
-        outer.addView(tabs);
+        outer.addView(header);
+        outer.addView(tabBar);
+        View rule = new View(this);
+        rule.setBackgroundColor(LINE);
+        outer.addView(rule, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, px(1))));
         outer.addView(pages, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(outer);
-        showStats(false);
+        showTab(Math.max(0, Math.min(tabNames.length - 1, prefs.getInt(KEY_TAB, 0))));
 
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -339,12 +367,13 @@ public class MainActivity extends Activity {
         }
     }
 
+    static final String KEY_TAB = "ui_tab";
+    static final int STATS_TAB = 3;
     private PhoneStats stats;
-    private View settingsPage, statsPage;
-    private TextView tabSettings, tabStats;
-    private boolean statsTab;
+    private TextView[] tabViews;
+    private View[] pageViews;
+    private int tab = -1;
 
-    /** Switch between the Settings and Stats tabs. */
     static final class LevelIcon extends android.graphics.drawable.BitmapDrawable {
         final Level.Preview preview;
         LevelIcon(android.content.res.Resources resources,int index) {
@@ -361,13 +390,27 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showStats(boolean on) {
-        statsTab = on;
-        settingsPage.setVisibility(on ? View.GONE : View.VISIBLE);
-        statsPage.setVisibility(on ? View.VISIBLE : View.GONE);
-        tabSettings.setAlpha(on ? 0.5f : 1f);
-        tabStats.setAlpha(on ? 1f : 0.5f);
-        stats.setShowing(on);
+    /** Switch tabs: the picked one is an accent pill, the rest plain text. Remembered for next time. */
+    private void showTab(int t) {
+        tab = t;
+        for (int i = 0; i < tabViews.length; i++) {
+            boolean on = i == t;
+            pageViews[i].setVisibility(on ? View.VISIBLE : View.GONE);
+            GradientDrawable bg = rounded(on ? ACCENT : BG, 12);
+            tabViews[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg, null));
+            tabViews[i].setTextColor(on ? ACCENT_TEXT : MUTED);
+            tabViews[i].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+        stats.setShowing(t == STATS_TAB);
+        prefs.edit().putInt(KEY_TAB, t).apply();
+    }
+
+    /** A tab's page: cards stacked down a padded column. */
+    LinearLayout page() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setPadding(px(16), px(12), px(16), px(28));
+        return p;
     }
 
     @Override
@@ -379,7 +422,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (stats != null && statsTab) stats.setShowing(true);
+        if (stats != null && tab == STATS_TAB) stats.setShowing(true);
         if (wantStart && Settings.canDrawOverlays(this)) {
             wantStart = false;
             startStickmen();
