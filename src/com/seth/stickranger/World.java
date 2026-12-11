@@ -2871,6 +2871,11 @@ final class World {
             if (!edgeOn[a.floor]) continue;
             if (far.dead || Math.hypot(far.body.feetX() - a.x, far.body.feetY() - a.y) > 40) break;
         }
+        // every try near him or on a side that's off: the first spot on a side that's on will do
+        for (int k = 0; k < 64 && !edgeOn[a.floor]; k++) {
+            a.p = k * L / 64;
+            a.place(this);
+        }
         a.rest(this, true);
         a.dir = rnd.nextBoolean() ? 1 : -1;
         a.facing = a.dir;
