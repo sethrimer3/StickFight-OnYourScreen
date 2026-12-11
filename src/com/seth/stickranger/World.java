@@ -29,7 +29,7 @@ final class World {
     // damage
     static final int SLIME_HP = 10, BAT_HP = 4;
     static final int DMG_SWORD = 5, DMG_ARROW = 4, DMG_SHARD = 1;
-    static final int DMG_SLIME_BUMP = 3, DMG_BAT_BUMP = 2;
+    static final int DMG_SLIME_BUMP = 3, DMG_BAT_BUMP = 2, DMG_ARMADILLO = 3;
     static final int NO_TEAM = -1;   // projectiles from nobody (none yet)
 
     // sword (StickBladeRPG "sword": 550 ms cooldown; we sweep a wider chop)
@@ -116,7 +116,7 @@ final class World {
 
     int spawnMult = 1;       // 0..50
     int maxEnemies = 8;      // slimes and bats on screen at once, 1..100
-    int wantedMen = 1;       // 1..4
+    final boolean[] slotActive = {true, false, false, false};   // which of the four stickmen are out
     int respawnTicks = 250;  // 0 = no respawning
     float pvpMult = 0.1f;    // damage multiplier when a stickman hits a stickman
     final int[] slotTeam = new int[4];
@@ -136,7 +136,7 @@ final class World {
     final ArrayList<float[]> zzz = new ArrayList<>();      // {x, y, upX, upY, age}
     final ArrayList<Particle> parts = new ArrayList<>();
     int[] slimeSprite;        // 8x8 ARGB (half-size of the 16x16 GreenSlime), may be null
-    int slimeTimer, batTimer;
+    int slimeTimer, batTimer, armTimer = 50 * 45;
 
     World() {
         slimeTimer = 50 * (20 + rnd.nextInt(25));
@@ -168,20 +168,33 @@ final class World {
         maxY = gh - 2;
         sand.resize(gw, gh);
         fluid.resize(gw, gh);
+        for (Stick m : men) if (m.anyStun()) m.clearStuns();   // ice and stone don't survive the walls moving
         syncMen();
     }
 
+    /** The first n stickmen out, the rest put away. */
     void setManCount(int n) {
-        wantedMen = Math.max(1, Math.min(4, n));
+        for (int i = 0; i < 4; i++) slotActive[i] = i < n;
         syncMen();
+    }
+
+    /** Put one stickman out or away. */
+    void setActive(int slot, boolean on) {
+        slotActive[slot] = on;
+        syncMen();
+    }
+
+    Stick manInSlot(int slot) {
+        for (Stick s : men) if (s.slot == slot) return s;
+        return null;
     }
 
     /** Pick a stickman's weapons (-1 = random each time he spawns). Applies right away. */
     void setLoadout(int slot, int melee, int ranged) {
         slotMelee[slot] = melee;
         slotRanged[slot] = ranged;
-        if (slot < men.size()) {
-            Stick s = men.get(slot);
+        Stick s = manInSlot(slot);
+        if (s != null) {
             if (melee >= 0 && s.melee != melee) { s.melee = melee; s.swingTick = -1; s.castTick = -1; }
             if (ranged >= 0 && s.ranged != ranged) { s.ranged = ranged; s.rangedTick = -1; s.starPoints = starPointsFor(s); }
         }
@@ -190,8 +203,8 @@ final class World {
     /** A bending class replaces both weapons. Applies right away. */
     void setClass(int slot, int cls) {
         slotClass[slot] = cls;
-        if (slot < men.size()) {
-            Stick s = men.get(slot);
+        Stick s = manInSlot(slot);
+        if (s != null) {
             if (s.cls != cls) {
                 bend.cancel(s);
                 s.cls = cls;
@@ -204,19 +217,23 @@ final class World {
 
     void setTeam(int slot, int team) {
         slotTeam[slot] = Math.max(0, Math.min(3, team));
-        if (slot < men.size()) men.get(slot).team = slotTeam[slot];
+        Stick s = manInSlot(slot);
+        if (s != null) s.team = slotTeam[slot];
     }
 
     void syncMen() {
         if (gw < 20) return;
-        while (men.size() > wantedMen) men.remove(men.size() - 1);
-        while (men.size() < wantedMen) {
+        for (int i = men.size() - 1; i >= 0; i--) if (!slotActive[men.get(i).slot]) men.remove(i);
+        for (int slot = 0; slot < 4; slot++) {
+            if (!slotActive[slot] || manInSlot(slot) != null) continue;
             Stick s = new Stick();
-            s.slot = men.size();
+            s.slot = slot;
             s.controlled = s.slot == controlledSlot;
             float x = gw * (0.2f + 0.6f * ((s.slot * 0.37f + rnd.nextFloat() * 0.2f) % 1f));
             spawnMan(s, x, maxY, BOTTOM);
-            men.add(s);
+            int at = 0;
+            while (at < men.size() && men.get(at).slot < slot) at++;
+            men.add(at, s);                               // kept in slot order
         }
     }
 
@@ -283,6 +300,11 @@ final class World {
             slimeTimer = 50 * (60 + rnd.nextInt(120));
             if (slimes.size() < maxSlimes()) spawnSlime();
         }
+        armTimer -= spawnMult;
+        if (armTimer <= 0) {
+            armTimer = 50 * (80 + rnd.nextInt(120));
+            if (armadilloCount() < Math.max(1, Math.round(maxEnemies * 0.25f)) && slimes.size() + bats.size() < maxEnemies) spawnArmadillo();
+        }
         batTimer -= spawnMult;
         if (batTimer <= 0) {
             batTimer = 50 * (90 + rnd.nextInt(110));
@@ -302,7 +324,12 @@ final class World {
             Slime sl = slimes.get(i);
             src = null;
             sl.tick(this);
-            if (sl.hp <= 0) { creditMonster(sl.lastBy); burstSlime(sl); slimes.remove(i); cheerNear(sl.cx(), sl.cy()); }
+            if (sl.hp <= 0) {
+                creditMonster(sl.lastBy);
+                if (sl instanceof Armadillo) ((Armadillo) sl).burst(this); else burstSlime(sl);
+                slimes.remove(i);
+                cheerNear(sl.cx(), sl.cy());
+            }
         }
         for (int i = bats.size() - 1; i >= 0; i--) {
             Bat b = bats.get(i);
@@ -434,6 +461,9 @@ final class World {
             } else if (s.act == Stick.ACT_CELEBRATE || s.act == Stick.ACT_SIT || s.act == Stick.ACT_STRETCH
                     || s.act == Stick.ACT_WAVE || s.act == Stick.ACT_LOOK) {
                 walk = false;                                  // busy being a person
+            } else if (s.cls == Stick.CLASS_NONE && !s.hasMelee() && !s.hasRanged()) {
+                if (s.rangedTick < 0) s.usingRanged = false;    // a training dummy: just wanders about
+                walk = patrol(s);
             } else if (s.cls != Stick.CLASS_NONE) {
                 walk = bend.decide(s, foe, foeDist, canLeap && s.move < 0 && !onTopHome);   // benders: their own moves
                 if (walk && foe != null) s.running = foeDist > 60;
@@ -445,7 +475,7 @@ final class World {
                 s.castTick = 0;
                 s.healTarget = hurtMate;
                 if (hurtMate != s) faceToward(s, hurtMate.waistX(), hurtMate.waistY());
-            } else if (foe != null && foeDist < 14) {          // enemy stickman in sword reach
+            } else if (foe != null && foeDist < 14 && s.hasMelee()) {   // enemy stickman in sword reach
                 s.usingRanged = false;
                 walk = false;
                 faceToward(s, foe.waistX(), foe.waistY());
@@ -459,7 +489,7 @@ final class World {
                     && rnd.nextFloat() < 0.03f * s.agility * (0.5f + s.aggro)) {
                 leapAt(s, foe);                                // ninja leap at him
                 walk = false;
-            } else if (slime != null && slimeP < 45) {
+            } else if (slime != null && slimeP < 45 && s.hasMelee()) {
                 s.usingRanged = false;
                 float cx = slime.cx(), cy = slime.cy();
                 if (Math.hypot(cx - s.neckX(), cy - s.neckY()) < 14) {
@@ -572,6 +602,7 @@ final class World {
             float kick = s.gait == Stick.GAIT_RUN ? 1.5f : s.gait == Stick.GAIT_LIMP ? 0.95f : s.gait == Stick.GAIT_STROLL ? 0.9f : 1.15f;
             man.limp = s.gait == Stick.GAIT_LIMP;
             animate(s, upright, fwdX, fwdY, foe, foeDist);
+            if (s.swingTick >= 0 && s.melee == Stick.MELEE_KICKS && s.cls == Stick.CLASS_NONE) kickPose(s);
             man.tick(upright, dx, dy, gx, gy, fwdX, fwdY, stepEvery, kick, minC, minC, maxX, maxY);
         }
         man.clampSpeed(14);
@@ -1276,6 +1307,8 @@ final class World {
 
     // ================= weapons =================
     void startSwing(Stick s, float tx, float ty) {
+        if (s.cls == Stick.CLASS_NONE && s.melee == Stick.MELEE_NONE) return;     // a training dummy doesn't hit back
+        if (s.cls == Stick.CLASS_NONE && s.melee == Stick.MELEE_KICKS) { startCombo(s, tx, ty); return; }
         float nx = s.neckX(), ny = s.neckY();
         float aim = (float) Math.atan2(ty - ny, tx - nx);
         float h = SWING_ARC / 2;
@@ -1290,6 +1323,87 @@ final class World {
         s.swingHit = false;
         s.swingCd = SWING_COOLDOWN;
         s.trailN = 0;
+    }
+
+    // ================= fists and kicks =================
+    static final int[] COMBO_LIMB = {StickBody.HAND_R, StickBody.HAND_L, StickBody.FOOT_R, StickBody.FOOT_L};
+    static final int[] COMBO_DUR = {9, 9, 12, 14};
+    static final int[] COMBO_DMG = {2, 2, 3, 4};
+
+    /** Next strike of the chain if he's still in rhythm (jab, cross, front kick, roundhouse), else a fresh jab. */
+    void startCombo(Stick s, float tx, float ty) {
+        if (s.swingTick >= 0) return;
+        s.comboStep = clock - s.comboLast < 28 ? (s.comboStep + 1) % 4 : 0;
+        s.swingAngle = (float) Math.atan2(ty - s.neckY(), tx - s.neckX());
+        s.swingTick = 0;
+        s.swingHit = false;
+        s.swingCd = s.comboStep == 3 ? 36 : 3;
+        s.trailN = 0;
+        if (s.comboStep == 3 && s.attached) s.body.impulse(-D[s.edge][0] * 1.1f, -D[s.edge][1] * 1.1f);   // a hop into the roundhouse
+    }
+
+    void updateCombo(Stick s, float nx, float ny, float dx, float dy) {
+        StickBody b = s.body;
+        int step = s.comboStep, dur = COMBO_DUR[step];
+        float k = s.swingTick / (float) dur, ext = (float) Math.sin(Math.PI * Math.min(1, k));
+        float ax = (float) Math.cos(s.swingAngle), ay = (float) Math.sin(s.swingAngle);
+        int limb = COMBO_LIMB[step];
+        if (step < 2) {
+            float hx = nx + ax * (2.5f + 7 * ext) + dx * 1.5f, hy = ny + ay * (2.5f + 7 * ext) + dy * 1.5f;
+            if (step == 0) { b.handTX = hx; b.handTY = hy; b.handBias = 0.5f; b.handDamp = 0.35f; }
+            else { b.handLTX = hx; b.handLTY = hy; b.handLBias = 0.5f; b.handLDamp = 0.35f; }
+        }
+        // a burning trail off the striking fist or foot
+        if (ext > 0.3f) {
+            if (s.trailN == s.trailX.length) popTrail(s);
+            s.trailX[s.trailN] = b.x[limb];
+            s.trailY[s.trailN] = b.y[limb];
+            s.trailN++;
+            if (rnd.nextInt(2) == 0) fluid.flames(b.x[limb], b.y[limb], 1, 0, 0, 0.2f, s.attached ? s.edge : BOTTOM);
+        }
+        if (!s.swingHit && s.swingTick >= dur / 2) {
+            s.swingHit = true;
+            float px = step < 2 ? nx + ax * 9 : s.waistX() + ax * 9, py = step < 2 ? ny + ay * 9 : s.waistY() + ay * 9;
+            comboHit(s, px, py, ax, ay, COMBO_DMG[step], step == 3 ? 2.6f : step == 2 ? 1.8f : 1.1f);
+        }
+        if (++s.swingTick > dur) {
+            s.swingTick = -1;
+            s.comboLast = clock;
+            b.handLBias = 0;
+        }
+    }
+
+    /** Legs: the kicking foot (and its knee) thrown out at the target, after the walk/stance pose is set. */
+    void kickPose(Stick s) {
+        int step = s.comboStep;
+        if (step < 2) return;
+        StickBody b = s.body;
+        float k = s.swingTick / (float) COMBO_DUR[step], ext = (float) Math.sin(Math.PI * Math.min(1, k));
+        float ax = (float) Math.cos(s.swingAngle), ay = (float) Math.sin(s.swingAngle);
+        int foot = COMBO_LIMB[step], knee = foot == StickBody.FOOT_R ? StickBody.KNEE_R : StickBody.KNEE_L;
+        float wx = s.waistX(), wy = s.waistY();
+        b.poseX[foot] = wx + ax * (2 + 8 * ext); b.poseY[foot] = wy + ay * (2 + 8 * ext);
+        b.poseK[foot] = 0.15f + 0.5f * ext;
+        b.poseX[knee] = wx + ax * (2 + 4 * ext); b.poseY[knee] = wy + ay * (2 + 4 * ext);
+        b.poseK[knee] = 0.1f + 0.4f * ext;
+    }
+
+    /** A punch or kick landing near (px, py). */
+    void comboHit(Stick s, float px, float py, float ax, float ay, int dmg, float knock) {
+        srcMelee = true;
+        for (Stick o : men) {
+            if (o == s || o.dead || o.team == s.team) continue;
+            for (int i = 0; i < StickBody.N; i++) {
+                if (Math.hypot(o.body.x[i] - px, o.body.y[i] - py) < 5.5f) {
+                    hurtMan(o, ax * knock - D[o.edge][0] * 0.6f, ay * knock - D[o.edge][1] * 0.6f, dmg, false, true);
+                    sparks(o.body.x[i], o.body.y[i], D[o.edge][0], D[o.edge][1], Bend.FIRE_PAL[3]);
+                    break;
+                }
+            }
+        }
+        for (Slime sl : slimes) if (Math.hypot(sl.cx() - px, sl.cy() - py) < 7) sl.hit(dmg, ax, ay);
+        for (Bat bt : bats) if (bt.hp > 0 && Math.hypot(bt.x - px, bt.y - py) < 6) bt.damage(dmg);
+        srcMelee = false;
     }
 
     static void popTrail(Stick s) {
@@ -1323,6 +1437,7 @@ final class World {
             if (++s.castTick > CAST_TICKS || !upright) { s.castTick = -1; s.healCd = HEAL_CD; }
             return;
         }
+        if (s.swingTick >= 0 && s.melee == Stick.MELEE_KICKS && s.cls == Stick.CLASS_NONE) { updateCombo(s, nx, ny, dx, dy); return; }
         if (s.swingTick >= 0) {
             float t = Math.min(1f, s.swingTick / (float) SWING_TICKS);
             float sweep = t <= SWING_WINDUP ? 0 : (t - SWING_WINDUP) / (1 - SWING_WINDUP);
@@ -1335,17 +1450,16 @@ final class World {
             if (sweep > 0) {
                 float spin = (s.swingA1 - s.swingA0) / (SWING_TICKS * (1 - SWING_WINDUP));
                 float c = (float) Math.cos(s.swingAngle), sn = (float) Math.sin(s.swingAngle);
-                float blade = s.melee == Stick.MELEE_NONE && s.cls == Stick.CLASS_NONE ? 1.5f : BLADE_LEN * s.mLen;
+                float blade = s.unarmed() ? 1.5f : BLADE_LEN * s.mLen;
                 float tipV = Math.max(-4.5f, Math.min(4.5f, spin * (SWING_REACH + blade)));
                 sand.swipe(nx + c * SWING_REACH, ny + sn * SWING_REACH, nx + c * (SWING_REACH + blade),
                         ny + sn * (SWING_REACH + blade), -sn * tipV, c * tipV, s.team);
                 if (s.trailN == s.trailX.length) popTrail(s);
-                if (blade < 2) s.trailN = 0;                     // a punch leaves no blade trail
-                else s.trailX[s.trailN] = nx + (float) Math.cos(s.swingAngle) * (SWING_REACH + blade);
-                if (blade >= 2) {
-                    s.trailY[s.trailN] = ny + (float) Math.sin(s.swingAngle) * (SWING_REACH + blade);
-                    s.trailN++;
-                }
+                s.trailX[s.trailN] = nx + (float) Math.cos(s.swingAngle) * (SWING_REACH + blade);
+                s.trailY[s.trailN] = ny + (float) Math.sin(s.swingAngle) * (SWING_REACH + blade);
+                s.trailN++;
+                if (s.unarmed() && rnd.nextInt(2) == 0)            // fists leave a thin burning trail
+                    fluid.flames(s.trailX[s.trailN - 1], s.trailY[s.trailN - 1], 1, 0, 0, 0.2f, s.attached ? s.edge : BOTTOM);
             }
             if (++s.swingTick > SWING_TICKS) s.swingTick = -1;
             return;
@@ -1450,7 +1564,7 @@ final class World {
         float mid = s.swingA0 + (s.swingA1 - s.swingA0) * 0.5f;
         float ax = (float) Math.cos(mid), ay = (float) Math.sin(mid);
         boolean staff = s.melee == Stick.MELEE_STAFF && s.cls == Stick.CLASS_NONE;
-        boolean fists = s.melee == Stick.MELEE_NONE && s.cls == Stick.CLASS_NONE;
+        boolean fists = s.melee == Stick.MELEE_FISTS && s.cls == Stick.CLASS_NONE;
         float reach = SWING_REACH + (staff ? STAFF_LEN : fists ? 1 : BLADE_LEN * s.mLen) + 3;
         int dmg = staff ? DMG_STAFF : fists ? DMG_PUNCH : DMG_SWORD;
         for (Slime sl : slimes) {
@@ -1866,10 +1980,26 @@ final class World {
         s.act = Stick.ACT_NONE;
         s.running = true;
         boolean walk = false;
+        boolean tech = s.cls == Stick.CLASS_TECH;
+        if (tech) {
+            // rocket boots: hold "up" (away from his wall) to keep thrusting until the fuel runs out
+            if (s.attached && !awayNow) s.fuel = Math.min(Stick.FUEL_MAX, s.fuel + 0.6f);
+            if (awayNow && s.fuel > 0 && !legsOut) {
+                if (upright && jump) jumpAlong(s, along * 12, 6, 0);       // lift off
+                else if (!upright || s.leaping) {
+                    float vUp = (b.x[StickBody.WAIST] - b.px[StickBody.WAIST]) * upX + (b.y[StickBody.WAIST] - b.py[StickBody.WAIST]) * upY;
+                    float push = vUp < 3.2f ? 0.3f : 0.12f;
+                    b.impulse(upX * push + tx * along * 0.07f, upY * push + ty * along * 0.07f);
+                    s.fuel -= 1;
+                    bend.bootJets(s, 1f);
+                    if (s.leaping) s.leapT = Math.min(s.leapT, 100);   // keep flying while there's thrust
+                }
+            }
+        }
         if (upright) {
             s.usedDoubleJump = false;
             if (Math.abs(along) > 0.5f) { s.dir = along > 0 ? 1 : -1; walk = true; }
-            if (jump && !legsOut) {
+            if (jump && !legsOut && !tech) {
                 jumpAlong(s, along * 22, 17, 0);
                 walk = false;
             }
@@ -1877,7 +2007,7 @@ final class World {
             // a little air control, and one double jump with a flip
             if (Math.abs(ix) > 0 || Math.abs(iy) > 0) b.impulse(ix * 0.05f, iy * 0.03f);
             if (Math.abs(along) > 0.5f) s.dir = along > 0 ? 1 : -1;
-            if (jump && !s.usedDoubleJump && !legsOut && s.attached == false) {
+            if (jump && !tech && !s.usedDoubleJump && !legsOut && s.attached == false) {
                 s.usedDoubleJump = true;
                 b.impulse(upX * 2.4f - (b.x[StickBody.WAIST] - b.px[StickBody.WAIST]) * 0.5f + tx * along * 1.2f,
                         upY * 2.4f - (b.y[StickBody.WAIST] - b.py[StickBody.WAIST]) * 0.5f + ty * along * 1.2f);
@@ -2303,7 +2433,7 @@ final class World {
                     if (bat.hp > 0 && Math.hypot(b.x - bat.x, b.y - bat.y) < 3.5f) { bat.damage(DMG_BULLET); hit = true; break; }
                 }
                 if (!hit) for (Slime sl : slimes) {
-                    if (Math.hypot(b.x - sl.cx(), b.y - sl.cy()) < 3.5f) { int d = scaleDmg(DMG_BULLET); sl.hp -= d; sl.lastBy = src; if (src != null) src.dmgDealt += d; sl.flash = 2; hit = true; break; }
+                    if (Math.hypot(b.x - sl.cx(), b.y - sl.cy()) < 3.5f) { if (sl.shielded()) { sl.deflect(this, b.x, b.y); hit = true; break; } int d = scaleDmg(DMG_BULLET); sl.hp -= d; sl.lastBy = src; if (src != null) src.dmgDealt += d; sl.flash = 2; hit = true; break; }
                 }
                 if (!hit) {
                     Stick o = manHitAt(b.x, b.y, b.team, 2f, null);
@@ -2425,7 +2555,7 @@ final class World {
                 if (b.burnCd <= 0 && Math.hypot(b.x - p.x, b.y - p.y) < r + 2) { b.damage(FLAME_DMG); b.burnCd = FLAME_BURN_CD; }
             }
             for (Slime sl : slimes) {
-                if (sl.burnCd <= 0 && Math.hypot(sl.cx() - p.x, sl.cy() - p.y) < r + 2) {
+                if (sl.burnCd <= 0 && !sl.shielded() && Math.hypot(sl.cx() - p.x, sl.cy() - p.y) < r + 2) {
                     int d = scaleDmg(FLAME_DMG);
                     sl.hp -= d; sl.lastBy = src; if (src != null) src.dmgDealt += d; sl.flash = 3; sl.burnCd = FLAME_BURN_CD;
                 }
@@ -2517,6 +2647,29 @@ final class World {
         sl.pause = 60;
         sl.facing = rnd.nextBoolean() ? 1 : -1;
         slimes.add(sl);
+    }
+
+    int armadilloCount() {
+        int n = 0;
+        for (Slime sl : slimes) if (sl instanceof Armadillo) n++;
+        return n;
+    }
+
+    void spawnArmadillo() {
+        if (gw < 40 || men.isEmpty()) return;
+        Armadillo a = new Armadillo();
+        a.w = this;
+        a.hp = a.maxHp = Armadillo.HP;
+        float L = a.pathLen(this);
+        Stick far = men.get(rnd.nextInt(men.size()));
+        for (int tries = 0; tries < 12; tries++) {
+            a.p = rnd.nextFloat() * L;
+            a.place(this);
+            if (far.dead || Math.hypot(far.body.feetX() - a.x, far.body.feetY() - a.y) > 40) break;
+        }
+        a.dir = rnd.nextBoolean() ? 1 : -1;
+        a.facing = a.dir;
+        slimes.add(a);
     }
 
     void spawnBat() {
@@ -2656,9 +2809,11 @@ final class World {
         for (Bat b : bats) b.render(this);
 
         for (Stick s : men) {
+            boolean burning = s.unarmed();
             for (int i = 1; i < s.trailN; i++) {
                 int alpha = 40 + 160 * i / s.trailN;
-                line(s.trailX[i - 1], s.trailY[i - 1], s.trailX[i], s.trailY[i], (alpha << 24) | (WOOD_HI & 0xFFFFFF));
+                int c = burning ? Bend.FIRE_PAL[1 + Math.min(3, 3 * i / s.trailN + ((clock + i) & 1))] : WOOD_HI;
+                line(s.trailX[i - 1], s.trailY[i - 1], s.trailX[i], s.trailY[i], (alpha << 24) | (c & 0xFFFFFF));
             }
         }
         for (Stick s : men) if (!s.dead) drawGhosts(s);
@@ -2848,7 +3003,7 @@ final class World {
                 if ((clock / 6) % 3 != 0) put(Math.round(fx + upX * 2), Math.round(fy + upY * 2), BLUE_FLAME[3]);
             }
         } else if (s.melee == Stick.MELEE_STAFF) drawStaff(s, hx, hy);
-        else if (s.melee != Stick.MELEE_NONE) drawSword(s, hx, hy);   // no weapon: bare fists
+        else if (s.melee == Stick.MELEE_SWORD) drawSword(s, hx, hy);   // (fists, kicks and dummies carry nothing)
 
         // body, with the head handled like StickSimulation's render.ts
         float hdx = x[StickBody.HEAD] - x[StickBody.NECK], hdy = y[StickBody.HEAD] - y[StickBody.NECK];
@@ -2871,6 +3026,15 @@ final class World {
         }
         drawHead(cxh, cyh, head);
         if (stun) drawStuns(s);
+        if (s.controlled && s.cls == Stick.CLASS_TECH && s.fuel < Stick.FUEL_MAX) {
+            // the rocket boots' fuel, a little cyan gauge over his head
+            float upX = s.attached ? -D[s.edge][0] : 0, upY = s.attached ? -D[s.edge][1] : -1;
+            float tx = s.attached ? T[s.edge][0] : 1, ty = s.attached ? T[s.edge][1] : 0;
+            float gx = cxh + upX * 7, gy = cyh + upY * 7;
+            int filled = Math.round(9 * s.fuel / Stick.FUEL_MAX);
+            for (int i = 0; i < 9; i++)
+                put(Math.round(gx + tx * (i - 4)), Math.round(gy + ty * (i - 4)), i < filled ? Bend.PLASMA[3] : 0xFF1A2230);
+        }
         if (s.cls == Stick.CLASS_TECH) bend.drawTech(s);
 
         // health bar above his head, along the surface he stands on
@@ -2893,6 +3057,7 @@ final class World {
 
     // ================= levels =================
     static final int LEVEL_GOLD = 0xFFFFD84A;
+    static final int ENEMIES_PER_LEVEL = 5;
     static final int LEVEL_RAYS = 75;               // 1.5 s of light on a level up
     static final float LEVEL_STEP = 1.10f, LEVEL_RARE = 0.10f;
 
@@ -2957,7 +3122,7 @@ final class World {
         if (k == null || !men.contains(k)) return;
         k.monstersKilled++;
         if (!levelsOn) return;
-        if (++k.monsterKills % 2 == 0) levelUp(k);
+        if (++k.monsterKills % ENEMIES_PER_LEVEL == 0) levelUp(k);
     }
 
     /**
@@ -2972,8 +3137,9 @@ final class World {
         //        5 ranged dmg, 6 ranged rate, 7 projectile speed, 8 bend dmg, 9 bend rate
         int[] pool;
         if (s.cls != Stick.CLASS_NONE) pool = new int[]{8, 9, 7};
-        else if (!s.hasRanged() || rnd.nextBoolean())
-            pool = s.melee == Stick.MELEE_STAFF ? new int[]{0, 3, 4} : s.melee == Stick.MELEE_NONE ? new int[]{0, 1} : new int[]{0, 1, 2};
+        else if (!s.hasMelee() && !s.hasRanged()) pool = null;             // a dummy: just the level number
+        else if (s.hasMelee() && (!s.hasRanged() || rnd.nextBoolean()))
+            pool = s.melee == Stick.MELEE_STAFF ? new int[]{0, 3, 4} : s.melee == Stick.MELEE_SWORD ? new int[]{0, 1, 2} : new int[]{0, 1};
         else {
             pool = new int[]{5, 6, 7};
             if (rare && s.extraProj < 4) {          // one more arrow, star, bullet or flame per shot
@@ -3036,7 +3202,8 @@ final class World {
     }
 
     static String statName(Stick s, int stat) {
-        String melee = s.melee == Stick.MELEE_STAFF ? "Staff" : s.melee == Stick.MELEE_NONE ? "Punch" : "Sword";
+        String melee = s.melee == Stick.MELEE_STAFF ? "Staff" : s.melee == Stick.MELEE_FISTS ? "Punch"
+                : s.melee == Stick.MELEE_KICKS ? "Combo" : "Sword";
         switch (stat) {
             case 0: return melee.toLowerCase() + " damage";
             case 1: return melee.toLowerCase() + " speed";
@@ -3061,6 +3228,29 @@ final class World {
     }
 
     void resetStats() { for (Stick s : men) s.resetStats(); }
+
+    /**
+     * A fresh round: every stickman back on his feet at full health, levels and
+     * stats wiped, and the screen cleared of enemies, shots, sand, water and fire.
+     */
+    void resetRound() {
+        slimes.clear(); bats.clear();
+        arrows.clear(); stars.clear(); shards.clear(); bullets.clear(); puffs.clear(); orbs.clear(); parts.clear();
+        bend.clearAll();
+        sand.clearAll();
+        fluid.clearAll();
+        for (Stick s : men) {
+            s.resetLevel();
+            s.resetStats();
+            s.dead = false;
+            s.thrown = false;
+            float x = gw * (0.2f + 0.6f * ((s.slot * 0.37f + rnd.nextFloat() * 0.2f) % 1f));
+            spawnMan(s, x, maxY, BOTTOM);
+            s.topLock = false;
+            s.raysAfter = 0;
+        }
+        slimeTimer = batTimer = armTimer = 50 * 20;
+    }
 
     static final float CAP_DMG = 3, CAP_RATE = 3, CAP_LEN = 2, CAP_HEAL = 3, CAP_PROJ = 2;
 
@@ -3386,7 +3576,205 @@ final class World {
      * StickBladeRPG green slime at half size: parabolic hops toward the nearest
      * stickman, pause scales with HP. Its gravity points into the surface it lives on.
      */
-    static final class Slime {
+    /**
+     * An armadillo: it trundles along the screen edge, then curls into an
+     * armoured ball and rolls fast along the edge, smoothly round the corners,
+     * bowling over any stickman in its way. Curled up it can't be hurt.
+     * (A Slime underneath, so every attack that hits slimes hits it too.)
+     */
+    static final class Armadillo extends Slime {
+        static final int HP = 9;
+        static final float R0 = 3.5f, RC = 7;               // body centre off the wall; corner radius of its path
+        static final int WALK = 0, CURL = 1, ROLL = 2, UNCURL = 3;
+        static final int SHELL = 0xFF8C7660, SHELL_DK = 0xFF5C4A3A, SHELL_HI = 0xFFB89E82, SKIN = 0xFFD9B796,
+                OUT = 0xFF2A1F17;
+        float p, speed, roll, nx, ny;
+        int dir = 1, state = WALK, stT, stateLen = 150;
+
+        @Override float cx() { return x - D[floor][0] * R0; }
+        @Override float cy() { return y - D[floor][1] * R0; }
+        float bx, by;                                      // body centre on the rounded path
+
+        @Override boolean shielded() { return state != WALK; }
+
+        @Override void deflect(World w, float px, float py) {
+            for (int k = 0; k < 3; k++) {
+                Particle q = new Particle();
+                q.x = px; q.y = py;
+                q.vx = (w.rnd.nextFloat() - 0.5f) * 2; q.vy = (w.rnd.nextFloat() - 0.5f) * 2;
+                q.color = k == 0 ? 0xFFFFFFFF : 0xFFFFE6A0;
+                q.life = 4 + w.rnd.nextInt(4);
+                w.parts.add(q);
+            }
+        }
+
+        @Override void hit(int dmg, float hx, float hy) {
+            if (hurtCd > 0) return;
+            hurtCd = 6;
+            if (shielded()) { deflect(w, bx, by); return; }    // tink: it bounces off the shell
+            if (w != null) { dmg = w.scaleDmg(dmg); if (src != null) { lastBy = src; src.dmgDealt += dmg; } }
+            hp -= dmg;
+            flash = 5;
+            if (state == WALK && w != null && w.rnd.nextFloat() < 0.6f) { state = CURL; stT = 0; }   // hurt: it curls up
+        }
+
+        /** Length of its path: the screen's inside, inset R0, corners rounded. */
+        float pathLen(World w) {
+            float X0 = w.minC + R0, X1 = w.maxX - R0, Y0 = w.minC + R0, Y1 = w.maxY - R0;
+            float rc = Math.max(0.5f, Math.min(RC, Math.min((X1 - X0) / 2, (Y1 - Y0) / 2)));
+            return 2 * (X1 - X0 - 2 * rc) + 2 * (Y1 - Y0 - 2 * rc) + (float) (2 * Math.PI * rc);
+        }
+
+        /** Body centre, outward normal and which wall it's nearest for path position p. */
+        void place(World w) {
+            float X0 = w.minC + R0, X1 = w.maxX - R0, Y0 = w.minC + R0, Y1 = w.maxY - R0;
+            float rc = Math.max(0.5f, Math.min(RC, Math.min((X1 - X0) / 2, (Y1 - Y0) / 2)));
+            float lb = X1 - X0 - 2 * rc, lr = Y1 - Y0 - 2 * rc, arc = (float) (Math.PI / 2 * rc);
+            float L = 2 * lb + 2 * lr + 4 * arc;
+            float q = ((p % L) + L) % L;
+            float cxp, cyp, a;
+            if (q < lb) { bx = X0 + rc + q; by = Y1; nx = 0; ny = 1; floor = BOTTOM; }
+            else if ((q -= lb) < arc) { a = (float) (Math.PI / 2 - q / rc); cxp = X1 - rc; cyp = Y1 - rc; bx = cxp + rc * (float) Math.cos(a); by = cyp + rc * (float) Math.sin(a); nx = (float) Math.cos(a); ny = (float) Math.sin(a); floor = q < arc / 2 ? BOTTOM : RIGHT; }
+            else if ((q -= arc) < lr) { bx = X1; by = Y1 - rc - q; nx = 1; ny = 0; floor = RIGHT; }
+            else if ((q -= lr) < arc) { a = -q / rc; cxp = X1 - rc; cyp = Y0 + rc; bx = cxp + rc * (float) Math.cos(a); by = cyp + rc * (float) Math.sin(a); nx = (float) Math.cos(a); ny = (float) Math.sin(a); floor = q < arc / 2 ? RIGHT : TOP; }
+            else if ((q -= arc) < lb) { bx = X1 - rc - q; by = Y0; nx = 0; ny = -1; floor = TOP; }
+            else if ((q -= lb) < arc) { a = (float) (-Math.PI / 2 - q / rc); cxp = X0 + rc; cyp = Y0 + rc; bx = cxp + rc * (float) Math.cos(a); by = cyp + rc * (float) Math.sin(a); nx = (float) Math.cos(a); ny = (float) Math.sin(a); floor = q < arc / 2 ? TOP : LEFT; }
+            else if ((q -= arc) < lr) { bx = X0; by = Y0 + rc + q; nx = -1; ny = 0; floor = LEFT; }
+            else { q -= lr; a = (float) (Math.PI - q / rc); cxp = X0 + rc; cyp = Y1 - rc; bx = cxp + rc * (float) Math.cos(a); by = cyp + rc * (float) Math.sin(a); nx = (float) Math.cos(a); ny = (float) Math.sin(a); floor = q < arc / 2 ? LEFT : BOTTOM; }
+            // its foothold on the wall (slime code and the stickmen's AI use x, y, floor)
+            x = bx + D[floor][0] * R0;
+            y = by + D[floor][1] * R0;
+        }
+
+        @Override void tick(World w) {
+            if (spawnT < SPAWN_TICKS) spawnT++;
+            if (flash > 0) flash--;
+            if (hurtCd > 0) hurtCd--;
+            if (burnCd > 0) burnCd--;
+            stT++;
+            Stick prey = w.nearestMan(bx, by);
+            float L = pathLen(w);
+            switch (state) {
+                case WALK: {
+                    speed += (0.3f - speed) * 0.2f;
+                    if (prey != null && stT % 40 == 0) {          // trundle toward the nearest stickman
+                        float best = Float.MAX_VALUE;
+                        for (int sgn = -1; sgn <= 1; sgn += 2) {
+                            float save = p; p += sgn * 8; place(w);
+                            float d = (float) Math.hypot(prey.waistX() - bx, prey.waistY() - by);
+                            if (d < best) { best = d; dir = sgn; }
+                            p = save;
+                        }
+                    }
+                    boolean close = prey != null && Math.hypot(prey.waistX() - bx, prey.waistY() - by) < 70;
+                    if (spawnT >= SPAWN_TICKS && (stT > stateLen || (close && stT > 50 && w.rnd.nextInt(30) == 0))) { state = CURL; stT = 0; }
+                    break;
+                }
+                case CURL:
+                    speed *= 0.8f;
+                    if (stT >= 12) { state = ROLL; stT = 0; stateLen = 110 + w.rnd.nextInt(110); }
+                    break;
+                case ROLL:
+                    speed += (2.7f - speed) * 0.06f;
+                    if (stT > stateLen) { state = UNCURL; stT = 0; }
+                    break;
+                default:
+                    speed *= 0.85f;
+                    if (stT >= 14) { state = WALK; stT = 0; stateLen = 120 + w.rnd.nextInt(160); }
+            }
+            p = (p + dir * speed) % L;
+            if (p < 0) p += L;
+            place(w);
+            facing = dir;
+            roll += dir * speed / R0;
+            if (state == ROLL && speed > 1.2f) {
+                // bowling: anything in the way gets knocked flying
+                for (Stick s : w.men) {
+                    if (s.dead || s.bumpCd > 0 || s.body.dragJoint >= 0) continue;
+                    boolean touch = false;
+                    for (int i = 0; i < StickBody.N && !touch; i++)
+                        touch = Math.hypot(s.body.x[i] - bx, s.body.y[i] - by) < R0 + 1.6f;
+                    if (touch) {
+                        float tx = -ny * dir, ty = nx * dir;      // along the path, the way it rolls
+                        if (floor == RIGHT || floor == LEFT) { tx = T[floor][0] * dir; ty = T[floor][1] * dir; }
+                        else { tx = T[floor][0] * dir; ty = T[floor][1] * dir; }
+                        s.attached = false;
+                        s.body.airborne = StickBody.AIRBORNE_GRACE;
+                        w.hurtMan(s, tx * 2.6f - nx * 1.8f, ty * 2.6f - ny * 1.8f, DMG_ARMADILLO, true, false);
+                    }
+                }
+                if (w.rnd.nextInt(4) == 0) {                     // dust kicked up as it rolls
+                    Particle q = new Particle();
+                    q.x = x; q.y = y;
+                    q.vx = -T[floor][0] * dir * 0.6f - D[floor][0] * 0.4f; q.vy = -T[floor][1] * dir * 0.6f - D[floor][1] * 0.4f;
+                    q.gx = D[floor][0] * 0.04f; q.gy = D[floor][1] * 0.04f;
+                    q.color = 0xFFB8BCC4;
+                    q.life = 10;
+                    w.parts.add(q);
+                }
+            }
+        }
+
+        @Override void render(World w) {
+            float grow = Math.min(1f, spawnT / (float) SPAWN_TICKS);
+            if (grow < 0.2f) return;
+            int fl = flash > 0 && (flash & 1) == 1 ? 0xFFFFFFFF : 0;
+            boolean ball = state == ROLL || (state == CURL && stT > 5) || (state == UNCURL && stT < 8);
+            if (ball) {
+                // an armoured ball: bands that turn as it rolls, dark rim, a glint
+                int ri = (int) Math.ceil(R0 + 0.6f);
+                for (int oy = -ri; oy <= ri; oy++)
+                    for (int ox = -ri; ox <= ri; ox++) {
+                        float d = (float) Math.hypot(ox, oy);
+                        if (d > R0 + 0.5f) continue;
+                        int px = Math.round(bx) + ox, py = Math.round(by) + oy;
+                        if (d > R0 - 0.5f) { w.put(px, py, OUT); continue; }
+                        float ang = (float) Math.atan2(oy, ox) - roll;
+                        int band = ((int) Math.floor(ang / (Math.PI / 3)) % 2 + 2) % 2;
+                        int c = band == 0 ? SHELL : SHELL_DK;
+                        if (ox < 0 && oy < 0 && d < R0 - 1.5f) c = SHELL_HI;
+                        w.put(px, py, fl != 0 ? fl : c);
+                    }
+                return;
+            }
+            // walking: a banded shell dome on little legs, head out front, tail behind
+            float ux = T[floor][0] * facing, uy = T[floor][1] * facing;     // forward along the wall
+            float vx = -D[floor][0], vy = -D[floor][1];                    // up from the wall
+            float ox0 = x, oy0 = y;
+            int legs = (stT / 6) % 2;
+            for (int u = -5; u <= 5; u++) {
+                int h = Math.round(4.4f * (float) Math.sqrt(Math.max(0, 1 - (u / 5.6f) * (u / 5.6f))));
+                for (int v = 1; v <= h + 1; v++) {
+                    int c = v == h + 1 ? OUT : (u + 6) % 3 == 0 ? SHELL_DK : v >= h ? SHELL_HI : SHELL;
+                    w.put(Math.round(ox0 + ux * u + vx * v), Math.round(oy0 + uy * u + vy * v), fl != 0 && c != OUT ? fl : c);
+                }
+            }
+            // head, snout, eye and ear; tail; legs
+            int[][] head = {{6, 1}, {6, 2}, {7, 1}, {7, 2}, {8, 1}};
+            for (int[] hp2 : head) w.put(Math.round(ox0 + ux * hp2[0] + vx * hp2[1]), Math.round(oy0 + uy * hp2[0] + vy * hp2[1]), SKIN);
+            w.put(Math.round(ox0 + ux * 7 + vx * 2), Math.round(oy0 + uy * 7 + vy * 2), OUT);
+            w.put(Math.round(ox0 + ux * 6 + vx * 3), Math.round(oy0 + uy * 6 + vy * 3), SKIN);
+            w.put(Math.round(ox0 - ux * 6 + vx * 1), Math.round(oy0 - uy * 6 + vy * 1), SKIN);
+            w.put(Math.round(ox0 - ux * 7 + vx * 1), Math.round(oy0 - uy * 7 + vy * 1), SKIN);
+            int[] legU = legs == 0 ? new int[]{-3, 3} : new int[]{-2, 4};
+            for (int lu : legU) w.put(Math.round(ox0 + ux * lu), Math.round(oy0 + uy * lu), SKIN);
+        }
+
+        void burst(World w) {
+            for (int k = 0; k < 14; k++) {
+                Particle q = new Particle();
+                q.x = bx; q.y = by;
+                float a = w.rnd.nextFloat() * 6.28f, v = 0.6f + w.rnd.nextFloat() * 1.6f;
+                q.vx = (float) Math.cos(a) * v - D[floor][0] * 0.8f; q.vy = (float) Math.sin(a) * v - D[floor][1] * 0.8f;
+                q.gx = D[floor][0] * 0.1f; q.gy = D[floor][1] * 0.1f;
+                q.color = k % 3 == 0 ? SHELL_DK : k % 3 == 1 ? SHELL : SKIN;
+                q.life = 25 + w.rnd.nextInt(20);
+                w.parts.add(q);
+            }
+        }
+    }
+
+    static class Slime {
         static final int SPAWN_TICKS = 20;
         static final int S = 8;                   // sprite size (half of 16)
         static final float GRAV = 0.3f;
@@ -3511,6 +3899,11 @@ final class World {
 
         World w;
         Stick lastBy;
+
+        /** Armadillos curled into a ball shrug off hits. */
+        boolean shielded() { return false; }
+
+        void deflect(World w, float x, float y) { }
 
         void hit(int dmg, float nx, float ny) {
             if (hurtCd > 0) return;

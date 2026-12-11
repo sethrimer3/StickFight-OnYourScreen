@@ -46,7 +46,9 @@ final class DesktopStats {
     private final StatsModel model = new StatsModel();
     private final JTable table = new JTable(model);
     private final ArrayList<JComponent> charts = new ArrayList<>();
-    private final JTextArea boons = new JTextArea();
+    private final JPanel boons = new JPanel();
+    private final java.util.HashMap<Integer, Boolean> boonOpen = new java.util.HashMap<>();
+    private String boonLayout = "";
     private final Timer timer;
 
     DesktopStats(Desktop d) {
@@ -77,6 +79,10 @@ final class DesktopStats {
         JButton reset = new JButton("Reset stats");
         reset.addActionListener(e -> { d.world.resetStats(); refresh(); });
         top.add(reset);
+        JButton round = new JButton("Reset round");
+        round.setToolTipText("Everyone back on their feet: levels, stats and the screen wiped clean");
+        round.addActionListener(e -> { d.world.resetRound(); refresh(); });
+        top.add(round);
         root.add(top, BorderLayout.NORTH);
 
         JPanel body = new JPanel();
@@ -97,10 +103,8 @@ final class DesktopStats {
         body.add(section("Levels over time", new LineChart(2), false));
         body.add(section("Kills, deaths and enemies killed", new BarChart(), true));
         body.add(section("Who's dealt the damage", new Donut(), false));
-        boons.setEditable(false);
-        boons.setLineWrap(true);
-        boons.setWrapStyleWord(true);
-        boons.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        boons.setLayout(new BoxLayout(boons, BoxLayout.Y_AXIS));
+        boons.setBorder(BorderFactory.createEmptyBorder(4, 6, 6, 6));
         body.add(section("Level-up boons", boons, true));
         body.add(Box.createVerticalGlue());
 
@@ -134,7 +138,7 @@ final class DesktopStats {
         p.add(content, BorderLayout.CENTER);
         p.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
         p.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-        if (!(content instanceof JTextArea)) charts.add(content);
+        if (content != boons) charts.add(content);
         return p;
     }
 
@@ -150,29 +154,67 @@ final class DesktopStats {
             table.setBackground(Color.WHITE);
             table.setForeground(Color.BLACK);
         }
-        boons.setBackground(Desktop.dark ? new Color(30, 32, 38) : Color.WHITE);
-        boons.setForeground(Desktop.dark ? new Color(228, 230, 235) : Color.BLACK);
+        boons.setBackground(panelBg());
     }
 
     private void refresh() {
         model.fireTableDataChanged();
-        StringBuilder b = new StringBuilder();
-        for (Stick s : men()) {
-            b.append(name(s)).append(" (level ").append(s.level).append("): ");
-            if (s.boons.isEmpty()) b.append(d.world.levelsOn ? "no level ups yet" : "level ups are off (Settings > World)");
-            else {
-                boolean first = true;
-                for (Map.Entry<String, Integer> e : s.boons.entrySet()) {
-                    if (!first) b.append(", ");
-                    first = false;
-                    b.append(e.getKey());
-                    if (e.getValue() > 1) b.append(" ×").append(e.getValue());
-                }
-            }
-            b.append("\n");
-        }
-        if (!boons.getText().equals(b.toString())) boons.setText(b.toString());
+        refreshBoons();
         for (JComponent c : charts) c.repaint();
+    }
+
+    /**
+     * Each stickman's boons as a bullet list under his own header, which opens
+     * and closes. Rebuilt only when what's shown changes.
+     */
+    private void refreshBoons() {
+        StringBuilder key = new StringBuilder(Desktop.dark ? "d" : "l");
+        for (Stick s : men()) {
+            key.append('|').append(s.slot).append(':').append(s.level).append(boonOpen.getOrDefault(s.slot, true));
+            for (Map.Entry<String, Integer> e : s.boons.entrySet()) key.append(e.getKey()).append(e.getValue());
+        }
+        if (key.toString().equals(boonLayout)) return;
+        boonLayout = key.toString();
+        boons.removeAll();
+        String fgHex = String.format("#%06x", fg().getRGB() & 0xFFFFFF), mutedHex = String.format("#%06x", muted().getRGB() & 0xFFFFFF);
+        for (Stick s : men()) {
+            final int slot = s.slot;
+            boolean open = boonOpen.getOrDefault(slot, true);
+            int total = 0;
+            for (int n : s.boons.values()) total += n;
+            JToggleButton head = new JToggleButton((open ? "▾  " : "▸  ") + name(s) + "  ·  level " + s.level
+                    + "  ·  " + total + (total == 1 ? " boon" : " boons"), open);
+            head.setHorizontalAlignment(JToggleButton.LEFT);
+            head.setFocusPainted(false);
+            head.setForeground(colorOf(s, men()));
+            head.setAlignmentX(Component.LEFT_ALIGNMENT);
+            head.setMaximumSize(new Dimension(Integer.MAX_VALUE, head.getPreferredSize().height));
+            head.addActionListener(e -> { boonOpen.put(slot, head.isSelected()); boonLayout = ""; refreshBoons(); });
+            boons.add(head);
+            if (open) {
+                StringBuilder h = new StringBuilder("<html><div style='color:" + fgHex + ";padding:2px 0 6px 0'>");
+                if (s.boons.isEmpty()) {
+                    h.append("<span style='color:").append(mutedHex).append("'>")
+                            .append(d.world.levelsOn ? "No level ups yet." : "Level ups are off (Settings > World).").append("</span>");
+                } else {
+                    h.append("<ul style='margin-left:18px;margin-top:2px;margin-bottom:0'>");
+                    for (Map.Entry<String, Integer> e : s.boons.entrySet()) {
+                        h.append("<li>").append(e.getKey());
+                        if (e.getValue() > 1) h.append(" <b>×").append(e.getValue()).append("</b>");
+                        h.append("</li>");
+                    }
+                    h.append("</ul>");
+                }
+                h.append("</div></html>");
+                JLabel list = new JLabel(h.toString());
+                list.setAlignmentX(Component.LEFT_ALIGNMENT);
+                list.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 0));
+                boons.add(list);
+            }
+            boons.add(Box.createVerticalStrut(4));
+        }
+        boons.revalidate();
+        boons.repaint();
     }
 
     // ---------- shared bits ----------
@@ -180,7 +222,8 @@ final class DesktopStats {
 
     static String fightsWith(Stick s) {
         if (s.cls != Stick.CLASS_NONE) return CLASS_NAMES[s.cls];
-        String m = s.melee == Stick.MELEE_STAFF ? "Staff" : s.melee == Stick.MELEE_NONE ? "Fists" : "Sword";
+        String m = s.melee == Stick.MELEE_STAFF ? "Staff" : s.melee == Stick.MELEE_FISTS ? "Fists"
+                : s.melee == Stick.MELEE_KICKS ? "Fists & kicks" : s.melee == Stick.MELEE_NONE ? "Dummy" : "Sword";
         String r;
         switch (s.ranged) {
             case Stick.RANGED_BOW: r = "bow"; break;
@@ -190,7 +233,8 @@ final class DesktopStats {
             case Stick.RANGED_GUN: r = "machine gun"; break;
             default: r = null;
         }
-        return r == null ? m : m + " + " + r;
+        if (r == null) return m;
+        return s.melee == Stick.MELEE_NONE ? "No melee + " + r : m + " + " + r;
     }
 
     /** Each stickman's line colour: his team's colour, darkened a little for a second teammate. */

@@ -57,7 +57,7 @@ public final class Desktop {
             KEY_TEAM = "team", KEY_PVP = "pvpPct", KEY_MELEE = "melee", KEY_RANGED = "ranged",
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
             KEY_SCREEN = "screen", KEY_LEVELS = "levels", KEY_DARK = "dark", KEY_CONTROL = "control",
-            KEY_MAX_ENEMIES = "maxEnemies",
+            KEY_MAX_ENEMIES = "maxEnemies", KEY_ACTIVE = "active",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
     static final int MIN_W = 32, MIN_H = 24;          // smallest window world, in game pixels (a stickman is ~17 tall)
@@ -375,8 +375,13 @@ public final class Desktop {
         if (!windowed) canvas.setCursor(Cursor.getPredefinedCursor(on ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
     }
 
+    /** Is this stickman out? (Older settings kept a count: the first n were out.) */
+    boolean isActive(int slot) {
+        return prefs.get(KEY_ACTIVE + slot, slot < prefs.get(KEY_COUNT, 1) ? 1 : 0) != 0;
+    }
+
     void applyPrefs() {
-        world.setManCount(prefs.get(KEY_COUNT, 1));
+        for (int i = 0; i < 4; i++) if (world.slotActive[i] != isActive(i)) world.setActive(i, isActive(i));
         world.spawnMult = Math.max(0, Math.min(50, prefs.get(KEY_SPAWN, 1)));
         world.maxEnemies = Math.max(1, Math.min(100, prefs.get(KEY_MAX_ENEMIES, 8)));
         world.setControlled(prefs.get(KEY_CONTROL, -1));

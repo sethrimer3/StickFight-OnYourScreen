@@ -59,6 +59,13 @@ final class Fluid {
         drops.clear();
     }
 
+    /** All water, steam and fire gone (a new round). */
+    void clearAll() {
+        int w0 = gw, h0 = gh;
+        gw = gh = -1;
+        resize(w0, h0);
+    }
+
     boolean in(int x, int y) { return x >= 0 && y >= 0 && x < gw && y < gh; }
 
     int idx(float x, float y) {
@@ -333,7 +340,7 @@ final class Fluid {
             }
         }
         for (World.Slime sl : w.slimes) {
-            if (sl.burnCd > 0) continue;
+            if (sl.burnCd > 0 || sl.shielded()) continue;
             int i = idx(sl.cx(), sl.cy() + World.D[sl.floor][1] * 3);
             if (i < 0 || type[i] != FIRE) continue;
             Stick was = World.src;

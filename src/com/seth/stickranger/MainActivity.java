@@ -33,8 +33,8 @@ public class MainActivity extends Activity {
     static final String[] TEAM_NAMES = {"Yellow", "Red", "Blue", "Green"};
     static final String[] CLASS_NAMES = {"Weapons", "Waterbender", "Earthbender", "Firebender", "Tech"};
     static final int[] CLASS_COLORS = {0xFFF6E7A8, 0xFF7CC4F2, 0xFFC9A574, 0xFFF08A34, 0xFF8FF8FF};
-    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff", "None (fists)"};
-    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF, Stick.MELEE_NONE};
+    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff", "Fists", "Fists & kicks", "None (training dummy)"};
+    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF, Stick.MELEE_FISTS, Stick.MELEE_KICKS, Stick.MELEE_NONE};
     static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Exploding shuriken", "Flames", "Machine gun", "None"};
     static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_BOMBSTAR, Stick.RANGED_FLAME, Stick.RANGED_GUN,
             Stick.RANGED_NONE};
@@ -76,11 +76,6 @@ public class MainActivity extends Activity {
 
         // ---- world ----
         LinearLayout world = card("World");
-        int count = prefs.getInt(StickService.KEY_COUNT, 1);
-        slider(world, "Stickmen", 1, 4, count, v -> String.valueOf(v), v -> {
-            prefs.edit().putInt(StickService.KEY_COUNT, v).apply();
-            refreshSlots(v);
-        });
         slider(world, "Enemy spawn rate", 0, 50, prefs.getInt(StickService.KEY_SPAWN, 1),
                 v -> v == 0 ? "None" : v + "×", v -> prefs.edit().putInt(StickService.KEY_SPAWN, v).apply());
         slider(world, "Max enemies at once", 1, 100, prefs.getInt(StickService.KEY_MAX_ENEMIES, 8),
@@ -98,7 +93,7 @@ public class MainActivity extends Activity {
 
         // ---- stickmen ----
         for (int slot = 0; slot < 4; slot++) root.addView(slotCard(slot));
-        refreshSlots(count);
+        refreshSlots();
 
         // ---- spawn now ----
         LinearLayout spawn = card("Spawn now");
@@ -110,6 +105,10 @@ public class MainActivity extends Activity {
         spawnRow.addView(slime, weighted(px(8)));
         spawnRow.addView(bat, weighted(0));
         spawn.addView(spawnRow);
+        spawn.addView(space(10));
+        TextView reset = button("Reset round", false);
+        reset.setOnClickListener(v -> sendAction(StickService.ACTION_RESET));
+        spawn.addView(reset);
         root.addView(spawn);
 
         // ---- how it works ----
@@ -120,7 +119,9 @@ public class MainActivity extends Activity {
                 + "• Different teams fight each other: ninja leaps, mid-air slashes, flips over incoming shots and combat rolls. Slimes and bats hurt everyone.\n"
                 + "• The staff bonks enemies and heals the most-hurt teammate nearby, plus himself.\n"
                 + "• Benders replace both weapons. Water: tai-chi water whips, ice shards, ice walls. Earth: thrown boulders, sand waves, stalagmites that launch enemies or block shots. Firebender: fireball combos, spinning fire kicks, flame jets, rocket leaps and rare lightning. Tech: arm plasma blaster, charged plasma cannon, homing micro-missiles, sweeping laser, jetpack hover, energy shield, blink teleport and an energy blade.\n"
-                + "• Level ups (if on): every stickman kill, or every second slime or bat, levels him up. His level shows by his health bar, and a random stat of his weapon gets 10% better: damage, attack speed, projectile speed, sword length or healing. One time in ten it's a rare upgrade, like an extra arrow, star, bullet or flame per shot.\n"
+                + "• Level ups (if on): every stickman kill, or every 5 slimes, bats or armadillos, levels him up. His level shows by his health bar, and a random stat of his weapon gets 10% better: damage, attack speed, projectile speed, sword length or healing. One time in ten it's a rare upgrade, like an extra arrow, star, bullet or flame per shot.\n"
+                + "• Melee can be fists (burning trails), fists and kicks (combos), or none: with no ranged weapon either, he's a training dummy.\n"
+                + "• Armadillos roll round the edges bowling stickmen over; curled up they can't be hurt.\n"
                 + "• A fallen stickman breaks apart; when he respawns, light shines down and his pieces fly back together.",
                 14, MUTED));
         root.addView(help);
@@ -152,7 +153,16 @@ public class MainActivity extends Activity {
         head.addView(dot, dlp);
         TextView name = text("Stickman " + (slot + 1), 17, TEXT);
         name.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(name);
+        head.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        android.widget.CheckBox active = new android.widget.CheckBox(this);
+        active.setText("Active");
+        active.setTextColor(TEXT);
+        active.setChecked(StickService.isActive(prefs, slot));
+        active.setOnCheckedChangeListener((b, on) -> {
+            prefs.edit().putInt(StickService.KEY_ACTIVE + slot, on ? 1 : 0).apply();
+            refreshSlots();
+        });
+        head.addView(active);
         c.addView(head);
 
         int[] teamColors = Stick.TEAM_HEAD;
@@ -178,9 +188,9 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    /** Stickmen beyond the chosen count are dimmed (their settings still save). */
-    private void refreshSlots(int count) {
-        for (int i = 0; i < slotViews.size(); i++) slotViews.get(i).setAlpha(i < count ? 1f : 0.35f);
+    /** Stickmen that aren't active are dimmed (their settings still save). */
+    private void refreshSlots() {
+        for (int i = 0; i < slotViews.size(); i++) slotViews.get(i).setAlpha(StickService.isActive(prefs, i) ? 1f : 0.45f);
     }
 
     private static int indexOf(int[] ids, int id) {

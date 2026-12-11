@@ -39,9 +39,11 @@ public class StickService extends Service implements SensorEventListener, Choreo
     static final String ACTION_STOP = "com.seth.stickranger.STOP";
     static final String ACTION_SLIME = "com.seth.stickranger.SLIME";
     static final String ACTION_BAT = "com.seth.stickranger.BAT";
+    static final String ACTION_RESET = "com.seth.stickranger.RESET";
     static final String PREFS = "stick", KEY_COUNT = "count", KEY_SPAWN = "spawnMult",
             KEY_RESPAWN = "respawnIdx", KEY_TEAM = "team", KEY_PVP = "pvpPct",
-            KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class", KEY_LEVELS = "levels", KEY_MAX_ENEMIES = "maxEnemies";
+            KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class", KEY_LEVELS = "levels", KEY_MAX_ENEMIES = "maxEnemies",
+            KEY_ACTIVE = "active";
     static final int PVP_DEFAULT_PCT = 10;
     /** Respawn delay choices in seconds; 0 = never. */
     static final int[] RESPAWN_SECONDS = {0, 3, 5, 10, 20, 30, 60};
@@ -89,6 +91,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         }
         if (ACTION_SLIME.equals(a)) world.spawnSlime();
         if (ACTION_BAT.equals(a)) world.spawnBat();
+        if (ACTION_RESET.equals(a)) world.resetRound();
         return START_STICKY;
     }
 
@@ -121,8 +124,13 @@ public class StickService extends Service implements SensorEventListener, Choreo
         }
     }
 
+    /** Is this stickman out? (Older settings kept a count: the first n were out.) */
+    static boolean isActive(SharedPreferences p, int slot) {
+        return p.getInt(KEY_ACTIVE + slot, slot < p.getInt(KEY_COUNT, 1) ? 1 : 0) != 0;
+    }
+
     private void applyPrefs() {
-        world.setManCount(prefs.getInt(KEY_COUNT, 1));
+        for (int i = 0; i < 4; i++) if (world.slotActive[i] != isActive(prefs, i)) world.setActive(i, isActive(prefs, i));
         world.spawnMult = Math.max(0, Math.min(50, prefs.getInt(KEY_SPAWN, 1)));
         world.maxEnemies = Math.max(1, Math.min(100, prefs.getInt(KEY_MAX_ENEMIES, 8)));
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.getInt(KEY_RESPAWN, RESPAWN_DEFAULT)));

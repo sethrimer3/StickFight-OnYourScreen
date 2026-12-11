@@ -255,7 +255,8 @@ final class Bend {
                 if (melee && s.swingCd <= 0) { w.startSwing(s, t[0], t[1]); return true; }       // energy blade
                 if (s.swingTick >= 0) return true;
                 if (s.hoverT <= 0 && s.cdF <= 0 && s.attached && d > 30 && !(s.topLock && s.edge == World.TOP)) {
-                    hoverUp(s, t);
+                    if (rnd.nextFloat() < 0.35f) hoverUp(s, t);
+                    else rocketJump(s, ref);                    // a big rocket jump somewhere else on the screen
                     return true;
                 }
                 if (ref instanceof Stick && s.cdE <= 0 && d > 30 && d < 120 && rnd.nextFloat() < 0.5f) {
@@ -762,12 +763,47 @@ final class Bend {
                 leapJets(s);
                 break;
             case TECH:
-                bootJets(s, 0.3f);
+                if (s.rocketT > 0) { s.rocketT--; bootJets(s, 1f); bootJets(s, 1f); }   // the rocket burn
+                else bootJets(s, 0.3f);
                 break;
         }
     }
 
     // ============================================================ tech
+    /**
+     * Rocket boots: a huge jump to another part of the screen, on boot thrust.
+     * Usually he lands beside or behind his target (on its wall); sometimes
+     * he just relocates somewhere else entirely.
+     */
+    void rocketJump(Stick s, Object ref) {
+        int e = edgeOf(ref);
+        float tx, ty;
+        if (e >= 0 && rnd.nextFloat() < 0.65f) {
+            float[] f = feetOf(ref);
+            float side = (rnd.nextBoolean() ? 1 : -1) * (14 + rnd.nextFloat() * 22);
+            tx = f[0] + World.T[e][0] * side;
+            ty = f[1] + World.T[e][1] * side;
+        } else {
+            e = rnd.nextInt(4);
+            float along = 0.15f + rnd.nextFloat() * 0.7f;
+            switch (e) {
+                case World.BOTTOM: tx = w.minC + (w.maxX - w.minC) * along; ty = w.maxY; break;
+                case World.TOP: tx = w.minC + (w.maxX - w.minC) * along; ty = w.minC; break;
+                case World.RIGHT: tx = w.maxX; ty = w.minC + (w.maxY - w.minC) * along; break;
+                default: tx = w.minC; ty = w.minC + (w.maxY - w.minC) * along;
+            }
+        }
+        tx = World.clampF(tx, w.minC + 4, w.maxX - 4);
+        ty = World.clampF(ty, w.minC + 4, w.maxY - 4);
+        float dist = (float) Math.hypot(tx - s.body.feetX(), ty - s.body.feetY());
+        int ticks = Math.round(World.clampF(dist / 3.0f, 22, 48));
+        w.startLeap(s, tx - World.D[e][0] * 6, ty - World.D[e][1] * 6, e, rnd.nextFloat() < 0.4f ? 1 : 0, ticks);
+        s.rocketT = Math.min(ticks, 30);
+        s.cdF = 200 + rnd.nextInt(160);
+        for (int k = 0; k < 4; k++) bootJets(s, 1f);
+        w.dust(s, 8);
+    }
+
     /** Jetpack boots: lift off and hover a little way off the surface for a few seconds. */
     private void hoverUp(Stick s, float[] t) {
         s.hoverT = 160;
@@ -989,6 +1025,7 @@ final class Bend {
         }
         if (!dealDamage || hit == null) return;
         if (hit instanceof Stick) w.hurtMan((Stick) hit, dx * 0.3f, dy * 0.3f, DMG_LASER, false, true);
+        else if (hit instanceof Slime && ((Slime) hit).shielded()) ((Slime) hit).deflect(w, ((Slime) hit).cx(), ((Slime) hit).cy());
         else if (hit instanceof Slime) {
             int d = w.scaleDmg(DMG_LASER);
             ((Slime) hit).hp -= d; ((Slime) hit).lastBy = World.src; ((Slime) hit).flash = 2;
@@ -2153,6 +2190,13 @@ final class Bend {
         float px = -si.uy, py = si.ux;
         if (len > 3) w.line(si.x + px * 0.6f, si.y + py * 0.6f, si.x - si.ux * len * 0.6f, si.y - si.uy * len * 0.6f, ICE[2]);
         w.put(Math.round(bx), Math.round(by), si.life % 40 < 3 ? ICE[5] : ICE[4]);
+    }
+
+    /** A new round: every wall, spike, projectile and effect gone. */
+    void clearAll() {
+        for (Barrier b : barriers) b.dead = true;
+        barriers.clear(); lines.clear(); iceBolts.clear(); fireballs.clear(); bolts.clear(); glints.clear();
+        plasma.clear(); missiles.clear(); rings.clear(); lobs.clear(); tides.clear(); fireWalls.clear(); stuckIce.clear();
     }
 
     // ============================================================ stunning moves

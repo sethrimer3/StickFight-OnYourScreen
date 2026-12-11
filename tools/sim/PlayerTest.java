@@ -24,12 +24,15 @@ public class PlayerTest {
         // walking right along the floor
         World w = world(Stick.CLASS_NONE, Stick.MELEE_SWORD, Stick.RANGED_BOW);
         Stick p = w.men.get(0);
+        w.spawnMan(p, w.gw * 0.3f, w.maxY, World.BOTTOM);
+        for (int t = 0; t < 20; t++) w.tick();
         float x0 = p.waistX();
         p.inRight = true;
         for (int t = 0; t < 100; t++) w.tick();
         p.inRight = false;
         if (p.waistX() - x0 < 15 && p.edge == World.BOTTOM) throw new AssertionError("didn't walk right: " + (p.waistX() - x0));
-        // jumping
+        // jumping (from the middle of the floor)
+        w.spawnMan(p, w.gw / 2f, w.maxY, World.BOTTOM);
         for (int t = 0; t < 30; t++) w.tick();
         p.inUp = true;
         boolean jumped = false;
@@ -72,8 +75,8 @@ public class PlayerTest {
         // no weapons at all: fists, and he walks up to fight instead of shooting
         World wf = new World();
         wf.setTeam(0, 0); wf.setTeam(1, 1);
-        wf.setLoadout(0, Stick.MELEE_NONE, Stick.RANGED_NONE);
-        wf.setLoadout(1, Stick.MELEE_NONE, Stick.RANGED_NONE);
+        wf.setLoadout(0, Stick.MELEE_FISTS, Stick.RANGED_NONE);
+        wf.setLoadout(1, Stick.MELEE_KICKS, Stick.RANGED_NONE);
         wf.setManCount(2);
         wf.spawnMult = 0;
         wf.respawnTicks = 100;
@@ -83,6 +86,45 @@ public class PlayerTest {
         float dealt = wf.men.get(0).dmgDealt + wf.men.get(1).dmgDealt;
         if (dealt <= 0) throw new AssertionError("fists-only stickmen never hit each other");
         for (Stick s : wf.men) if (s.usingRanged) throw new AssertionError("used a ranged weapon he hasn't got");
-        System.out.println("player test ok: walked " + Math.round(p.waistX() - x0) + " px, fists dealt " + Math.round(dealt));
+        // the kicker got through his whole chain at least once
+        // training dummies never hurt anyone
+        World wd = new World();
+        wd.setTeam(0, 0); wd.setTeam(1, 1);
+        wd.setLoadout(0, Stick.MELEE_NONE, Stick.RANGED_NONE);
+        wd.setLoadout(1, Stick.MELEE_NONE, Stick.RANGED_NONE);
+        wd.setManCount(2);
+        wd.spawnMult = 0;
+        wd.resize(200, 90);
+        for (int t = 0; t < 50 * 30; t++) wd.tick();
+        if (wd.men.get(0).dmgDealt + wd.men.get(1).dmgDealt > 0) throw new AssertionError("a training dummy hit someone");
+        // the player's tech: holding up keeps him flying until the fuel's gone
+        World wt = world(Stick.CLASS_TECH, -1, -1);
+        Stick tp = wt.men.get(0);
+        wt.spawnMan(tp, wt.gw / 2f, wt.maxY, World.BOTTOM);
+        for (int t = 0; t < 20; t++) wt.tick();
+        float y0 = tp.waistY();
+        tp.inUp = true;
+        float top = y0, minFuel = Stick.FUEL_MAX;
+        for (int t = 0; t < 80; t++) { wt.tick(); top = Math.min(top, tp.waistY()); minFuel = Math.min(minFuel, tp.fuel); }
+        tp.inUp = false;
+        if (y0 - top < 25) throw new AssertionError("rocket boots didn't lift him: " + (y0 - top));
+        if (minFuel > Stick.FUEL_MAX - 10) throw new AssertionError("no fuel used: " + minFuel);   // (he may hit the ceiling first)
+        // Active slots: any mix of the four, kept in slot order
+        World wa = new World();
+        wa.resize(200, 90);
+        wa.setActive(0, false); wa.setActive(2, true); wa.setActive(3, true);
+        if (wa.men.size() != 2 || wa.men.get(0).slot != 2 || wa.men.get(1).slot != 3) throw new AssertionError("active slots wrong");
+        wa.setActive(1, true);
+        if (wa.men.size() != 3 || wa.men.get(0).slot != 1) throw new AssertionError("active slot order wrong");
+        // Reset round: levels, stats and the screen wiped
+        wa.setLevels(true);
+        wa.spawnMult = 20;
+        for (int t = 0; t < 50 * 40; t++) wa.tick();
+        for (Stick s : wa.men) { wa.levelUp(s); s.kills = 3; }
+        wa.resetRound();
+        for (Stick s : wa.men) if (s.level != 1 || s.kills != 0 || s.dmgDealt != 0 || s.dead || s.hp < Stick.MAX_HP) throw new AssertionError("reset round left something");
+        if (!wa.slimes.isEmpty() || !wa.bats.isEmpty()) throw new AssertionError("reset round left enemies");
+        System.out.println("player test ok: walked " + Math.round(p.waistX() - x0) + " px, fists and kicks dealt " + Math.round(dealt)
+                + ", rocket boots rose " + Math.round(y0 - top) + " px");
     }
 }

@@ -62,6 +62,13 @@ final class Sand {
         ctls.clear();
     }
 
+    /** Every grain gone (a new round). */
+    void clearAll() {
+        int w0 = gw, h0 = gh;
+        gw = gh = -1;
+        resize(w0, h0);
+    }
+
     boolean in(int x, int y) { return x >= 0 && y >= 0 && x < gw && y < gh; }
 
     int idx(float x, float y) {

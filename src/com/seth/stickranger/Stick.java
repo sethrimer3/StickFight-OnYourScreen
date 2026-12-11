@@ -3,13 +3,23 @@ package com.seth.stickranger;
 /** One stickman: his soft body plus everything World tracks about him. */
 final class Stick {
     // Weapon pools. Add new ids here and handle them in World.
-    static final int MELEE_SWORD = 0, MELEE_STAFF = 1, MELEE_NONE = 2;   // none: he fights with his fists
-    static final int[] MELEE_POOL = {MELEE_SWORD, MELEE_STAFF};
+    static final int MELEE_SWORD = 0, MELEE_STAFF = 1, MELEE_FISTS = 2, MELEE_KICKS = 3, MELEE_NONE = 4;
+    static final int[] MELEE_POOL = {MELEE_SWORD, MELEE_STAFF, MELEE_FISTS, MELEE_KICKS};   // (none: a training dummy)
     static final int RANGED_BOW = 0, RANGED_SHURIKEN = 1, RANGED_FLAME = 2, RANGED_GUN = 3, RANGED_BOMBSTAR = 4,
             RANGED_NONE = 5;
     static final int[] RANGED_POOL = {RANGED_BOW, RANGED_SHURIKEN, RANGED_FLAME, RANGED_GUN, RANGED_BOMBSTAR};
 
     boolean hasRanged() { return ranged != RANGED_NONE; }
+    boolean hasMelee() { return melee != MELEE_NONE; }
+    /** Bare hands (fists, or fists and kicks): no blade, burning trails. */
+    boolean unarmed() { return cls == CLASS_NONE && (melee == MELEE_FISTS || melee == MELEE_KICKS); }
+
+    // fists-and-kicks combos: which strike of the chain he's on, and when the last one ended
+    int comboStep, comboLast = -1000;
+    // tech rocket boots: fuel for the player's held thrust
+    float fuel = 60;
+    int rocketT;                 // ticks of hard boot thrust left in a rocket jump
+    static final float FUEL_MAX = 60;
 
     /** Either kind of shuriken (plain, or the exploding one). */
     boolean throwsStars() { return ranged == RANGED_SHURIKEN || ranged == RANGED_BOMBSTAR; }

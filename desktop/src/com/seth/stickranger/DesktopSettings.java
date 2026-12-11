@@ -38,8 +38,8 @@ import javax.swing.WindowConstants;
 final class DesktopSettings {
     static final String[] TEAM_NAMES = {"Yellow", "Red", "Blue", "Green"};
     static final String[] CLASS_NAMES = {"Weapons", "Waterbender", "Earthbender", "Firebender", "Tech"};
-    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff", "None (fists)"};
-    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF, Stick.MELEE_NONE};
+    static final String[] MELEE_NAMES = {"Random", "Sword", "Staff", "Fists", "Fists & kicks", "None (training dummy)"};
+    static final int[] MELEE_IDS = {-1, Stick.MELEE_SWORD, Stick.MELEE_STAFF, Stick.MELEE_FISTS, Stick.MELEE_KICKS, Stick.MELEE_NONE};
     static final String[] RANGED_NAMES = {"Random", "Bow", "Shuriken", "Exploding shuriken", "Flames", "Machine gun", "None"};
     static final int[] RANGED_IDS = {-1, Stick.RANGED_BOW, Stick.RANGED_SHURIKEN, Stick.RANGED_BOMBSTAR, Stick.RANGED_FLAME, Stick.RANGED_GUN,
             Stick.RANGED_NONE};
@@ -73,6 +73,11 @@ final class DesktopSettings {
 
         JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         showBtn.addActionListener(e -> d.setShown(!d.isShown()));
+        JButton round = new JButton("Reset round");
+        round.setToolTipText("Everyone back on their feet: levels, stats and the screen wiped clean");
+        round.addActionListener(e -> d.world.resetRound());
+        top.add(round);
+        top.add(Box.createHorizontalStrut(8));
         JButton quit = new JButton("Quit Stick Ranger");
         quit.addActionListener(e -> d.quit());
         top.add(showBtn);
@@ -104,11 +109,6 @@ final class DesktopSettings {
 
         // ---- world ----
         JPanel world = section("World");
-        int count = prefs.get(Desktop.KEY_COUNT, 1);
-        slider(world, 0, "Stickmen", 1, 4, count, v -> String.valueOf(v), v -> {
-            set(Desktop.KEY_COUNT, v);
-            refreshSlots();
-        });
         slider(world, 1, "Enemy spawn rate", 0, 50, prefs.get(Desktop.KEY_SPAWN, 1),
                 v -> v == 0 ? "None" : v + "×", v -> set(Desktop.KEY_SPAWN, v));
         slider(world, 2, "Respawn", 0, Desktop.RESPAWN_SECONDS.length - 1,
@@ -179,6 +179,12 @@ final class DesktopSettings {
                 + "lightning, or plasma, missiles, lasers and a jetpack.\n"
                 + "• Tick \"Control him\" on a stickman to play as him: WASD (or arrows) to walk, the key pointing away from his wall to jump "
                 + "(again in the air for a double jump), J to attack, K for his special (benders: a move picked by the direction you hold).\n"
+                + "• Melee: a sword, a healing staff, fists (with burning trails), fists and kicks (jab, cross, kick, roundhouse "
+                + "combos), or none: with no ranged weapon either, he's a training dummy that never fights back.\n"
+                + "• Level ups: every stickman kill, or every 5 slimes, bats or armadillos.\n"
+                + "• Armadillos trundle along the edges, then curl up and roll fast round the screen, bowling stickmen over. "
+                + "Curled up they can't be hurt: hit them while they're walking.\n"
+                + "• Reset round puts everyone back on their feet and wipes levels, stats and the screen.\n"
                 + "• The Stats tab shows levels, damage, kills and deaths, the level-up boons, and graphs you can open and close.\n"
                 + "• Settings live in your own profile (%APPDATA%\\StickRanger), so no admin rights are needed.");
         t.setEditable(false);
@@ -261,6 +267,13 @@ final class DesktopSettings {
     @SuppressWarnings("unchecked")
     private JPanel slotPanel(int slot) {
         JPanel p = section("Stickman " + (slot + 1));
+        JCheckBox active = new JCheckBox("Active", d.isActive(slot));
+        active.setFont(active.getFont().deriveFont(java.awt.Font.BOLD));
+        active.addActionListener(e -> {
+            set(Desktop.KEY_ACTIVE + slot, active.isSelected() ? 1 : 0);
+            refreshSlots();
+        });
+        p.add(active, full(0));
         JComboBox<String> team = combo(TEAM_NAMES, prefs.get(Desktop.KEY_TEAM + slot, 0));
         team.setRenderer(new TeamRenderer());
         team.addActionListener(e -> set(Desktop.KEY_TEAM + slot, team.getSelectedIndex()));
@@ -273,10 +286,10 @@ final class DesktopSettings {
             set(Desktop.KEY_CLASS + slot, cls.getSelectedIndex());
             refreshSlots();
         });
-        row(p, 0, "Team", team);
-        row(p, 1, "Class", cls);
-        row(p, 2, "Melee", melee);
-        row(p, 3, "Ranged", ranged);
+        row(p, 1, "Team", team);
+        row(p, 2, "Class", cls);
+        row(p, 3, "Melee", melee);
+        row(p, 4, "Ranged", ranged);
         JCheckBox ctl = new JCheckBox("Control him: WASD move and jump, J attack, K special",
                 prefs.get(Desktop.KEY_CONTROL, -1) == slot);
         ctl.setToolTipText("<html>W/A/S/D (or the arrow keys) walk; the key pointing away from his wall jumps, press it again in the air to double jump.<br>"
@@ -287,18 +300,17 @@ final class DesktopSettings {
             for (int i = 0; i < controlBoxes.size(); i++) if (i != slot) controlBoxes.get(i).setSelected(false);
         });
         controlBoxes.add(ctl);
-        p.add(ctl, full(4));
+        p.add(ctl, full(5));
         slotPanels.add(p);
         weaponBoxes.add(new JComboBox[]{cls, melee, ranged, team});
         return p;
     }
 
-    /** Stickmen beyond the chosen count are greyed out (their settings still save). */
+    /** Stickmen that aren't active are greyed out (their settings still save). */
     private void refreshSlots() {
         d.applyPrefs();
-        int count = prefs.get(Desktop.KEY_COUNT, 1);
         for (int i = 0; i < slotPanels.size(); i++) {
-            boolean on = i < count;
+            boolean on = d.isActive(i);
             JComboBox<String>[] b = weaponBoxes.get(i);
             boolean weapons = b[0].getSelectedIndex() == 0;
             b[0].setEnabled(on);
