@@ -96,6 +96,7 @@ final class World {
     final Bend bend = new Bend(this);
     final Sand sand = new Sand(this);
     final Fluid fluid = new Fluid(this);
+    final Round round = new Round(this);
 
     // ---- levels ----
     boolean levelsOn = false;
@@ -310,6 +311,7 @@ final class World {
     // ================= tick =================
     void tick() {
         if (gw < 20 || gh < 20) return;
+        if (!round.preTick()) return;                    // the round's over: slow motion, then the results
         clock++;
         syncMen();
 
@@ -342,6 +344,7 @@ final class World {
             springTimer = 50 * (25 + rnd.nextInt(45));
             if (fluid.springs.size() < (terrainMode == Terrain.LOTS ? 2 : 1)) fluid.openSpring();
         }
+        round.postTick();
 
         for (int i = slimes.size() - 1; i >= 0; i--) {
             Slime sl = slimes.get(i);
@@ -1700,8 +1703,9 @@ final class World {
         if (s.lastBy != null && s.lastBy != s && s.lastBy.team != s.team
                 && clock - s.lastByClock < 250 && men.contains(s.lastBy)) {
             s.lastBy.kills++;
+            round.event(Round.EV_KO, s.lastBy, s);
             if (levelsOn) levelUp(s.lastBy);
-        }
+        } else round.event(Round.EV_FALL, null, s);
         s.lastBy = null;
         s.hp = 0;
         s.dead = true;
@@ -3103,6 +3107,7 @@ final class World {
             put(Math.round(sh.x), Math.round(sh.y), Bend.FIRE_PAL[4]);
             put(Math.round(sh.x - sh.vx * 0.3f), Math.round(sh.y - sh.vy * 0.3f), Bend.FIRE_PAL[2]);
         }
+        round.render();                                  // the scoreboard, "GAME!", the results
     }
 
     void put(int x, int y, int c) {
@@ -3430,6 +3435,7 @@ final class World {
         }
         s.barTimer = Stick.BAR_TICKS;
         s.levelFlash = 40;
+        round.event(Round.EV_LEVEL, s, null);
         if (!s.dead) {
             // god rays shine down on him, as when he comes back to life
             s.rayEdge = s.attached ? s.edge : BOTTOM;
@@ -3519,6 +3525,7 @@ final class World {
             s.raysAfter = 0;
         }
         slimeTimer = batTimer = armTimer = 50 * 20;
+        round.start();
     }
 
     static final float CAP_DMG = 3, CAP_RATE = 3, CAP_LEN = 2, CAP_HEAL = 3, CAP_PROJ = 2;

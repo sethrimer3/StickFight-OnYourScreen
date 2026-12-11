@@ -93,6 +93,19 @@ public class MainActivity extends Activity {
                 i -> prefs.edit().putInt(StickService.KEY_LEVELS, i).apply());
         root.addView(world);
 
+        // ---- rounds ----
+        LinearLayout rounds = card("Rounds");
+        rounds.addView(text("Free play is the endless fight. The others keep score and end the round: first to the KOs to win, "
+                + "or when the clock runs out, most KOs or most damage. Then a podium, the scores, graphs and a timeline of the "
+                + "round (tap to skip). With respawn off, the last one standing wins.", 14, MUTED));
+        chipRow(rounds, "Ruleset", new String[]{"Free play", "First to N KOs", "Timed: KOs", "Timed: damage"}, null,
+                prefs.getInt(StickService.KEY_RULE, Round.FREE), i -> prefs.edit().putInt(StickService.KEY_RULE, i).apply());
+        slider(rounds, "KOs to win", 1, 20, prefs.getInt(StickService.KEY_KOS, 3),
+                v -> String.valueOf(v), v -> prefs.edit().putInt(StickService.KEY_KOS, v).apply());
+        slider(rounds, "Round length", 1, 15, prefs.getInt(StickService.KEY_ROUND_MIN, 3),
+                v -> v + " min", v -> prefs.edit().putInt(StickService.KEY_ROUND_MIN, v).apply());
+        root.addView(rounds);
+
         // ---- sides of the screen ----
         LinearLayout sides = card("Sides of the screen");
         sides.addView(text("Stickmen walk, stand and fight on the sides that are ticked.", 14, MUTED));

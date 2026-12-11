@@ -175,6 +175,18 @@ final class DesktopSettings {
 
         // ================= Stickmen =================
         JPanel stickPage = page();
+        JPanel rounds = section("Rounds");
+        JComboBox<String> ruleBox = combo(Round.RULE_NAMES, prefs.get(Desktop.KEY_RULE, Round.FREE));
+        ruleBox.addActionListener(e -> set(Desktop.KEY_RULE, ruleBox.getSelectedIndex()));
+        row(rounds, 0, "Ruleset", ruleBox);
+        slider(rounds, 1, "KOs to win", 1, 20, prefs.get(Desktop.KEY_KOS, 3), v -> String.valueOf(v), v -> set(Desktop.KEY_KOS, v));
+        slider(rounds, 2, "Round length", 1, 15, prefs.get(Desktop.KEY_ROUND_MIN, 3), v -> v + " min", v -> set(Desktop.KEY_ROUND_MIN, v));
+        rounds.add(textBlock("Free play is the endless fight. The others keep score (a clock and everyone's score at the top) "
+                + "and end the round: the first to the KOs to win, or when the clock runs out, whoever has the most KOs or has dealt "
+                + "the most damage. With respawn off, the last one standing wins. Then: GAME!, a podium, the scores, graphs of the "
+                + "round and a timeline of every KO, fall and level up, and the next round starts (click to skip). "
+                + "When every stickman is on one team, slimes, bats and armadillos count as KOs."), full(3));
+        add(stickPage, rounds);
         JPanel rules = section("Fighting");
         slider(rules, 0, "Respawn", 0, Desktop.RESPAWN_SECONDS.length - 1,
                 prefs.get(Desktop.KEY_RESPAWN, Desktop.RESPAWN_DEFAULT),

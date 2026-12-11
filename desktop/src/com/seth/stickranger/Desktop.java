@@ -58,7 +58,7 @@ public final class Desktop {
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
             KEY_SCREEN = "screen", KEY_LEVELS = "levels", KEY_DARK = "dark", KEY_CONTROL = "control",
             KEY_PDEV = "playerDevice", KEY_PSTICK = "playerStick", KEY_PLAYOUT = "playerLayout",
-            KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut", KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough", KEY_GRAB = "grabSize",
+            KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut", KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough", KEY_GRAB = "grabSize", KEY_RULE = "rule", KEY_KOS = "kosToWin", KEY_ROUND_MIN = "roundMinutes",
             KEY_MAX_ENEMIES = "maxEnemies", KEY_ACTIVE = "active", KEY_SPEED = "speed",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
@@ -399,6 +399,8 @@ public final class Desktop {
         world.stayPut = prefs.get(KEY_STAYPUT, 1) != 0;
         world.setTerrain(Math.max(0, Math.min(2, prefs.get(KEY_TERRAIN, Terrain.SOME))), prefs.get(KEY_TOUGH, 0) != 0);
         world.grabSize = Math.max(0, Math.min(GRAB_MAX, prefs.get(KEY_GRAB, GRAB_DEFAULT)));
+        world.round.skipHint = "CLICK";
+        world.round.setRules(prefs.get(KEY_RULE, Round.FREE), prefs.get(KEY_KOS, 3), prefs.get(KEY_ROUND_MIN, 3));
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.get(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.get(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
@@ -616,7 +618,7 @@ public final class Desktop {
         }
         world.hoverX = gx; world.hoverY = gy;
         world.hoverOn = gx >= 0 && gy >= 0 && gx < world.gw && gy < world.gh;
-        if (dragIdx >= 0 || terrainDrag) { if (!windowed) setPassThrough(false); return; }
+        if (dragIdx >= 0 || terrainDrag || world.round.state == Round.RESULTS) { if (!windowed) setPassThrough(false); return; }
         boolean over = manAt(gx, gy) >= 0 || world.terrainGrabbableAt(gx, gy);
         if (windowed) {
             if (over != hoverHand) {
@@ -651,6 +653,7 @@ public final class Desktop {
         if (SwingUtilities.isRightMouseButton(e)) mouseHeld[1] = true;
         if (e.isPopupTrigger() && !keyboardPlayer()) { popup(e); return; }
         if (!SwingUtilities.isLeftMouseButton(e)) return;
+        if (world.round.state == Round.RESULTS) { world.round.skip(); return; }   // on to the next round
         float gx = (e.getX() - offX) / (float) P, gy = (e.getY() - offY) / (float) P;
         int idx = manAt(gx, gy);
         if (idx < 0) {

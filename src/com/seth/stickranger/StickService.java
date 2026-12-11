@@ -45,7 +45,8 @@ public class StickService extends Service implements SensorEventListener, Choreo
             KEY_RESPAWN = "respawnIdx", KEY_TEAM = "team", KEY_PVP = "pvpPct",
             KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class", KEY_LEVELS = "levels", KEY_MAX_ENEMIES = "maxEnemies",
             KEY_ACTIVE = "active", KEY_SPEED = "speed", KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut",
-            KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough", KEY_GRAB = "grabSize";
+            KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough", KEY_GRAB = "grabSize",
+            KEY_RULE = "rule", KEY_KOS = "kosToWin", KEY_ROUND_MIN = "roundMinutes";
     static final int GRAB_DEFAULT = 6, GRAB_MAX = 16;
     static final int PVP_DEFAULT_PCT = 10;
     /** Respawn delay choices in seconds; 0 = never. */
@@ -67,6 +68,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
     static final int LAND_MAX = 24;
     private boolean landDrag;
     private int landMan = -1, landTick;
+    private View skipView;                            // full screen while the results show: a tap skips them
     private SensorManager sm;
     private SharedPreferences prefs;
     private SharedPreferences.OnSharedPreferenceChangeListener prefListener;
@@ -152,6 +154,8 @@ public class StickService extends Service implements SensorEventListener, Choreo
         world.stayPut = prefs.getInt(KEY_STAYPUT, 1) != 0;
         world.setTerrain(Math.max(0, Math.min(2, prefs.getInt(KEY_TERRAIN, Terrain.SOME))), prefs.getInt(KEY_TOUGH, 0) != 0);
         world.grabSize = Math.max(0, Math.min(GRAB_MAX, prefs.getInt(KEY_GRAB, GRAB_DEFAULT)));
+        world.round.skipHint = "TAP";
+        world.round.setRules(prefs.getInt(KEY_RULE, Round.FREE), prefs.getInt(KEY_KOS, 3), prefs.getInt(KEY_ROUND_MIN, 3));
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.getInt(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.getInt(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
@@ -264,6 +268,8 @@ public class StickService extends Service implements SensorEventListener, Choreo
             try { wm.removeView(pixelView); } catch (Exception ignored) { }
             for (View v : touchViews) try { wm.removeView(v); } catch (Exception ignored) { }
             for (View v : landViews) try { wm.removeView(v); } catch (Exception ignored) { }
+            if (skipView != null) try { wm.removeView(skipView); } catch (Exception ignored) { }
+            skipView = null;
             landViews.clear();
             landLps.clear();
             touchViews.clear();
@@ -349,6 +355,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         if (ticks > 0) {
             syncTouchWindows();
             if (++landTick >= 15 && !landDrag && landMan < 0) { landTick = 0; syncLandWindows(); }
+            syncSkipWindow();
             world.render(buf, Math.min(1f, acc / (float) TICK_NS));
             bitmap.setPixels(buf, 0, world.gw, 0, 0, world.gw, world.gh);
             pixelView.invalidate();
@@ -438,6 +445,32 @@ public class StickService extends Service implements SensorEventListener, Choreo
             lp.x = x; lp.y = y; lp.width = w; lp.height = h;
             try { wm.updateViewLayout(landViews.get(i), lp); } catch (Exception ignored) { }
         }
+    }
+
+    /** While the results show, a full-screen touch window: a tap starts the next round. */
+    @SuppressLint("ClickableViewAccessibility")
+    private void syncSkipWindow() {
+        boolean want = world.round.state == Round.RESULTS;
+        if (want == (skipView != null)) return;
+        if (!want) {
+            try { wm.removeView(skipView); } catch (Exception ignored) { }
+            skipView = null;
+            return;
+        }
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(sw, sh,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        cutout(lp);
+        View v = new View(winCtx);
+        v.setOnTouchListener((view, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) world.round.skip();
+            return true;
+        });
+        try { wm.addView(v, lp); skipView = v; } catch (Exception ignored) { }
     }
 
     /** A finger on the terrain: it picks up a clump (or the stickman standing there), drags it, and throws it. */
