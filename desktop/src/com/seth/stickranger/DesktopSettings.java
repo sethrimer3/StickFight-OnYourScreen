@@ -32,6 +32,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JTextArea;
+import javax.swing.Timer;
 import javax.swing.WindowConstants;
 
 /** The settings window (opened from the tray icon). Every change applies live and is saved. */
@@ -58,7 +59,6 @@ final class DesktopSettings {
     private JScrollPane scroll;
     private final ArrayList<JPanel> slotPanels = new ArrayList<>();
     private final ArrayList<JComboBox<String>[]> weaponBoxes = new ArrayList<>();
-    private final ArrayList<JCheckBox> controlBoxes = new ArrayList<>();
     private DesktopStats stats;
 
     DesktopSettings(Desktop d) {
@@ -67,26 +67,21 @@ final class DesktopSettings {
         frame.setIconImages(java.util.Arrays.asList(Icons.stickman(16), Icons.stickman(32), Icons.stickman(64)));
         frame.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
 
-        JPanel root = new JPanel();
-        root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
-        root.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        // ---- buttons above the tabs ----
+        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
         showBtn.addActionListener(e -> d.setShown(!d.isShown()));
         JButton round = new JButton("Reset round");
         round.setToolTipText("Everyone back on their feet: levels, stats and the screen wiped clean");
         round.addActionListener(e -> d.world.resetRound());
-        top.add(round);
-        top.add(Box.createHorizontalStrut(8));
         JButton quit = new JButton("Quit Stick Ranger");
         quit.addActionListener(e -> d.quit());
         top.add(showBtn);
-        top.add(Box.createHorizontalStrut(8));
+        top.add(round);
         top.add(quit);
         refreshShown();
-        add(root, top);
 
-        // ---- where ----
+        // ================= Screen =================
+        JPanel screenPage = page();
         JPanel where = section("Where they live");
         javax.swing.ButtonGroup g = new javax.swing.ButtonGroup();
         g.add(onDesktop);
@@ -105,54 +100,42 @@ final class DesktopSettings {
         where.add(scr, full(2));
         refreshScreens();
         refreshMode();
-        add(root, where);
+        add(screenPage, where);
 
-        // ---- world ----
-        JPanel world = section("World");
-        slider(world, 1, "Enemy spawn rate", 0, 50, prefs.get(Desktop.KEY_SPAWN, 1),
-                v -> v == 0 ? "None" : v + "×", v -> set(Desktop.KEY_SPAWN, v));
-        slider(world, 2, "Respawn", 0, Desktop.RESPAWN_SECONDS.length - 1,
-                prefs.get(Desktop.KEY_RESPAWN, Desktop.RESPAWN_DEFAULT),
-                v -> Desktop.RESPAWN_SECONDS[v] == 0 ? "Off" : Desktop.RESPAWN_SECONDS[v] + " s",
-                v -> set(Desktop.KEY_RESPAWN, v));
-        slider(world, 3, "Stickman vs stickman damage", 1, 20, prefs.get(Desktop.KEY_PVP, Desktop.PVP_DEFAULT_PCT) / 5,
-                v -> v * 5 + "%", v -> set(Desktop.KEY_PVP, v * 5));
-        slider(world, 0, "Time speed", 0, 10, prefs.get(Desktop.KEY_SPEED, 10),
+        JPanel sides = section("Sides of the screen");
+        sides.add(new JLabel("Stickmen walk, stand and fight on the sides that are ticked:"), full(0));
+        JPanel sideRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        String[] sideNames = {"Bottom", "Right", "Top", "Left"};
+        final JCheckBox[] sideBoxes = new JCheckBox[4];
+        for (int e = 0; e < 4; e++) {
+            final int edge = e;
+            sideBoxes[e] = new JCheckBox(sideNames[e], prefs.get(Desktop.KEY_EDGE + e, 1) != 0);
+            sideBoxes[e].addActionListener(ev -> {
+                int on = 0;
+                for (JCheckBox b : sideBoxes) if (b.isSelected()) on++;
+                if (on == 0) { sideBoxes[edge].setSelected(true); return; }   // there's always somewhere to stand
+                set(Desktop.KEY_EDGE + edge, sideBoxes[edge].isSelected() ? 1 : 0);
+            });
+            sideRow.add(sideBoxes[e]);
+            sideRow.add(Box.createHorizontalStrut(12));
+        }
+        sides.add(sideRow, full(1));
+        JCheckBox stay = new JCheckBox("Stay on the side I put them on (and fight their way back to it if knocked off)",
+                prefs.get(Desktop.KEY_STAYPUT, 1) != 0);
+        stay.addActionListener(e -> set(Desktop.KEY_STAYPUT, stay.isSelected() ? 1 : 0));
+        sides.add(stay, full(2));
+        add(screenPage, sides);
+
+        JPanel time = section("Time");
+        slider(time, 0, "Time speed", 0, 10, prefs.get(Desktop.KEY_SPEED, 10),
                 v -> v * 10 + "%", v -> set(Desktop.KEY_SPEED, v));
-        slider(world, 4, "Max enemies at once", 1, 100, prefs.get(Desktop.KEY_MAX_ENEMIES, 8),
-                v -> String.valueOf(v), v -> set(Desktop.KEY_MAX_ENEMIES, v));
-        JCheckBox levels = new JCheckBox("Level ups: kills make them stronger (level shown by the health bar)",
-                prefs.get(Desktop.KEY_LEVELS, 0) != 0);
-        levels.addActionListener(e -> set(Desktop.KEY_LEVELS, levels.isSelected() ? 1 : 0));
-        world.add(levels, full(5));
-        add(root, world);
+        add(screenPage, time);
 
-        // ---- stickmen ----
-        for (int slot = 0; slot < 4; slot++) add(root, slotPanel(slot));
-        refreshSlots();
-
-        // ---- spawn now ----
-        JPanel spawn = section("Spawn now");
-        JPanel sp = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        JButton slime = new JButton("Slime");
-        slime.addActionListener(e -> d.world.spawnSlime());
-        JButton bat = new JButton("Bat");
-        bat.addActionListener(e -> d.world.spawnBat());
-        sp.add(slime);
-        sp.add(Box.createHorizontalStrut(8));
-        sp.add(bat);
-        spawn.add(sp, full(0));
-        add(root, spawn);
-
-        // ---- this computer ----
         JPanel opts = section("This computer");
-        JCheckBox light = new JCheckBox("Lighter on the CPU (draw 25 times a second instead of 50)",
+        JCheckBox light = new JCheckBox("Lighter on the CPU (draw 25 times a second instead of 60)",
                 prefs.get(Desktop.KEY_LIGHT, 0) != 0);
         light.addActionListener(e -> set(Desktop.KEY_LIGHT, light.isSelected() ? 1 : 0));
         opts.add(light, full(0));
-        JCheckBox darkBox = new JCheckBox("Dark mode", Desktop.dark);
-        darkBox.addActionListener(e -> d.setDark(darkBox.isSelected()));
-        opts.add(darkBox, full(2));
         final File startup = startupFile();
         String app = System.getProperty("jpackage.app-path");
         JCheckBox login = new JCheckBox("Start when I sign in to Windows", startup != null && startup.exists());
@@ -162,33 +145,227 @@ final class DesktopSettings {
         }
         login.addActionListener(e -> setStartup(startup, app, login));
         opts.add(login, full(1));
-        add(root, opts);
+        JCheckBox darkBox = new JCheckBox("Dark mode", Desktop.dark);
+        darkBox.addActionListener(e -> d.setDark(darkBox.isSelected()));
+        opts.add(darkBox, full(2));
+        add(screenPage, opts);
 
-        // ---- how it works ----
+        // ================= Stickmen =================
+        JPanel stickPage = page();
+        JPanel rules = section("Fighting");
+        slider(rules, 0, "Respawn", 0, Desktop.RESPAWN_SECONDS.length - 1,
+                prefs.get(Desktop.KEY_RESPAWN, Desktop.RESPAWN_DEFAULT),
+                v -> Desktop.RESPAWN_SECONDS[v] == 0 ? "Off" : Desktop.RESPAWN_SECONDS[v] + " s",
+                v -> set(Desktop.KEY_RESPAWN, v));
+        slider(rules, 1, "Stickman vs stickman damage", 1, 20, prefs.get(Desktop.KEY_PVP, Desktop.PVP_DEFAULT_PCT) / 5,
+                v -> v * 5 + "%", v -> set(Desktop.KEY_PVP, v * 5));
+        JCheckBox levels = new JCheckBox("Level ups: kills make them stronger (level shown by the health bar)",
+                prefs.get(Desktop.KEY_LEVELS, 0) != 0);
+        levels.addActionListener(e -> set(Desktop.KEY_LEVELS, levels.isSelected() ? 1 : 0));
+        rules.add(levels, full(2));
+        add(stickPage, rules);
+        for (int slot = 0; slot < 4; slot++) add(stickPage, slotPanel(slot));
+        refreshSlots();
+
+        // ================= Enemies =================
+        JPanel enemyPage = page();
+        JPanel spawning = section("Spawning");
+        slider(spawning, 0, "Enemy spawn rate", 0, 50, prefs.get(Desktop.KEY_SPAWN, 1),
+                v -> v == 0 ? "None" : v + "×", v -> set(Desktop.KEY_SPAWN, v));
+        slider(spawning, 1, "Max enemies at once", 1, 100, prefs.get(Desktop.KEY_MAX_ENEMIES, 8),
+                v -> String.valueOf(v), v -> set(Desktop.KEY_MAX_ENEMIES, v));
+        add(enemyPage, spawning);
+        JPanel spawn = section("Spawn now");
+        JPanel sp = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        JButton slime = new JButton("Slime");
+        slime.addActionListener(e -> d.world.spawnSlime());
+        JButton bat = new JButton("Bat");
+        bat.addActionListener(e -> d.world.spawnBat());
+        JButton arm = new JButton("Armadillo");
+        arm.addActionListener(e -> d.world.spawnArmadillo());
+        sp.add(slime);
+        sp.add(Box.createHorizontalStrut(8));
+        sp.add(bat);
+        sp.add(Box.createHorizontalStrut(8));
+        sp.add(arm);
+        spawn.add(sp, full(0));
+        add(enemyPage, spawn);
+        JPanel bestiary = section("The enemies");
+        bestiary.add(textBlock(
+                "• Slimes hop along the edges and bump into stickmen.\n"
+                + "• Bats fly anywhere and swoop at stickmen.\n"
+                + "• Armadillos trundle along the edges, then curl into an armoured ball and roll fast round the screen, "
+                + "bowling stickmen over. Curled up they can't be hurt: hit them while they're walking.\n"
+                + "• Every enemy hurts every team. With level ups on, every 5 enemies killed is a level."), full(0));
+        add(enemyPage, bestiary);
+
+        // ================= Controls =================
+        JPanel controlPage = page();
+        JPanel players = section("Players");
+        players.add(new JLabel("Each player picks a keyboard or controller, and the stickman he plays."), full(0));
+        String[] devs = Desktop.deviceNames();
+        String[] stickNames = {"Nobody", "Stickman 1", "Stickman 2", "Stickman 3", "Stickman 4"};
+        for (int pl = 0; pl < Desktop.PLAYERS; pl++) {
+            final int player = pl;
+            JComboBox<String> dev = combo(devs, Desktop.deviceIndex(d.playerDevice(pl)));
+            JComboBox<String> who = combo(stickNames, d.playerStick(pl) + 1);
+            JComboBox<String> layout = combo(new String[]{"Xbox-style buttons", "PlayStation buttons"}, prefs.get(Desktop.KEY_PLAYOUT + pl, 0));
+            dev.setPrototypeDisplayValue("Keyboard 2 (arrows, period, slash, right sh");
+            who.setPrototypeDisplayValue("Stickman 4 ");
+            JLabel status = new JLabel();
+            statusLabels.add(status);
+            dev.addActionListener(e -> {
+                set(Desktop.KEY_PDEV + player, Desktop.deviceId(dev.getSelectedIndex()));
+                layout.setVisible(Desktop.deviceId(dev.getSelectedIndex()) >= Desktop.DEV_PAD);
+                refreshStatus();
+            });
+            who.addActionListener(e -> {
+                int slot = who.getSelectedIndex() - 1;
+                prefs.put(Desktop.KEY_PSTICK + player, slot);
+                // one player per stickman: anyone else on him lets go
+                for (int o = 0; o < Desktop.PLAYERS; o++) {
+                    if (o != player && slot >= 0 && d.playerStick(o) == slot) {
+                        prefs.put(Desktop.KEY_PSTICK + o, -1);
+                        if (o < whoBoxes.size()) whoBoxes.get(o).setSelectedIndex(0);
+                    }
+                }
+                d.applyPrefs();
+            });
+            whoBoxes.add(who);
+            layout.addActionListener(e -> set(Desktop.KEY_PLAYOUT + player, layout.getSelectedIndex()));
+            layout.setVisible(d.playerDevice(pl) >= Desktop.DEV_PAD);
+            JPanel line = new JPanel(new GridBagLayout());
+            JLabel name = new JLabel("Player " + (pl + 1));
+            name.setFont(name.getFont().deriveFont(java.awt.Font.BOLD));
+            line.add(name, cell(0, 0, 0));
+            line.add(dev, cell(1, 0, 1));
+            line.add(new JLabel("plays"), cell(2, 0, 0));
+            line.add(who, cell(3, 0, 0));
+            line.add(layout, cell(1, 1, 1));
+            line.add(status, cell(3, 1, 0));
+            line.setBorder(BorderFactory.createEmptyBorder(6, 0, 4, 0));
+            players.add(line, full(1 + pl));
+        }
+        add(controlPage, players);
+        JPanel found = section("Controllers found");
+        found.add(foundLabel, full(0));
+        JButton rescan = new JButton("Look again");
+        rescan.addActionListener(e -> refreshStatus());
+        found.add(rescan, full(1));
+        add(controlPage, found);
+        JPanel guide = section("How to play");
+        guide.add(textBlock(
+                "• Move along his wall with WASD, the arrows, the stick or the d-pad. Pushing away from his wall jumps; "
+                + "jump again in the air for a double jump. A jump button (space, right shift, A / cross) jumps from any wall.\n"
+                + "• Attack: J, period, X or square (or left click in a window): a swing, punch or combo the way you're holding.\n"
+                + "• Special: K, slash, B or circle (or right click in a window): hold it to keep firing his ranged weapon. "
+                + "Benders pick a move by the direction held: neutral, sideways, up or down, Smash-style.\n"
+                + "• A tech's rocket boots: hold up (or jump) to keep thrusting until the fuel gauge runs out.\n"
+                + "• Keyboard & mouse: in window mode the mouse aims. Keyboards work whatever window you're in, so set a "
+                + "keyboard player to Nobody when you want to type.\n"
+                + "• Xbox controllers (USB or Bluetooth) show up as Xbox controller 1 to 4. Other game controllers "
+                + "(PlayStation and generic USB or Bluetooth pads) show up as Game controller 1 to 8: pick PlayStation buttons "
+                + "if square / cross / circle feel mixed up. Pair Bluetooth pads in Windows first."), full(0));
+        add(controlPage, guide);
+
+        // ================= Help =================
+        JPanel helpPage = page();
         JPanel help = section("How it works");
-        JTextArea t = new JTextArea(
+        help.add(textBlock(
                 "• On the desktop, the stickmen walk along the edges of your screen and the top of the taskbar, and "
                 + "clicks go straight through to your apps everywhere except on a stickman.\n"
                 + "• In a window, they fight on its edges. Resize it and the arena follows, down to a tiny size. "
-                + "Right-click inside it for a menu.\n"
-                + "• Drag a stickman to move him; fling him and he falls. Set him down by an edge and he holds on. "
-                + "Click one to make him hop and turn.\n"
-                + "• Different teams fight each other. Slimes and bats hurt everyone.\n"
-                + "• Level ups (if on): every stickman kill, or every second slime or bat, is a level. A random stat of his "
-                + "weapon gets 10% better (damage, attack speed, projectile speed, sword length, healing); one time in ten "
-                + "it's a rare upgrade, like an extra arrow, star, bullet or flame per shot.\n"
-                + "• Benders replace both weapons: water whips and ice, boulders and sand waves, fireballs and "
-                + "lightning, or plasma, missiles, lasers and a jetpack.\n"
-                + "• Tick \"Control him\" on a stickman to play as him: WASD (or arrows) to walk, the key pointing away from his wall to jump "
-                + "(again in the air for a double jump), J to attack, K for his special (benders: a move picked by the direction you hold).\n"
+                + "Right-click inside it for a menu (unless someone's playing with the mouse).\n"
+                + "• Drag a stickman to move him; fling him and he falls. Set him down by an edge and he holds on "
+                + "(and with \"Stay on the side I put them on\", that side is his home). Click one to make him hop and turn.\n"
+                + "• Different teams fight each other. Slimes, bats and armadillos hurt everyone.\n"
                 + "• Melee: a sword, a healing staff, fists (with burning trails), fists and kicks (jab, cross, kick, roundhouse "
                 + "combos), or none: with no ranged weapon either, he's a training dummy that never fights back.\n"
-                + "• Level ups: every stickman kill, or every 5 slimes, bats or armadillos.\n"
-                + "• Armadillos trundle along the edges, then curl up and roll fast round the screen, bowling stickmen over. "
-                + "Curled up they can't be hurt: hit them while they're walking.\n"
+                + "• Benders replace both weapons: water whips, ice and geysers; boulders, sand waves and spikes; fireballs, "
+                + "fire bombs and lightning; or plasma, missiles, lasers, rocket boots and a jetpack. Some rare moves freeze or zap limbs.\n"
+                + "• Level ups (if on): every stickman kill, or every 5 enemies, is a level. A random stat of his weapon gets 10% "
+                + "better; one time in ten it's a rare upgrade, like an extra arrow, star, bullet or flame per shot.\n"
                 + "• Reset round puts everyone back on their feet and wipes levels, stats and the screen.\n"
                 + "• The Stats tab shows levels, damage, kills and deaths, the level-up boons, and graphs you can open and close.\n"
-                + "• Settings live in your own profile (%APPDATA%\\StickRanger), so no admin rights are needed.");
+                + "• Settings live in your own profile (%APPDATA%\\StickRanger), so no admin rights are needed."), full(0));
+        add(helpPage, help);
+
+        // ================= tabs =================
+        scroll = scrollOf(screenPage);
+        stats = new DesktopStats(d);
+        javax.swing.JTabbedPane tabs = new javax.swing.JTabbedPane();
+        tabs.addTab("Screen", scroll);
+        tabs.addTab("Stickmen", scrollOf(stickPage));
+        tabs.addTab("Enemies", scrollOf(enemyPage));
+        tabs.addTab("Controls", scrollOf(controlPage));
+        tabs.addTab("Stats", stats.panel());
+        tabs.addTab("Help", scrollOf(helpPage));
+        final int statsTab = 4, controlsTab = 3;
+        Timer statusTimer = new Timer(1000, e -> refreshStatus());
+        tabs.addChangeListener(e -> {
+            stats.setShowing(tabs.getSelectedIndex() == statsTab);
+            if (tabs.getSelectedIndex() == controlsTab) { refreshStatus(); statusTimer.start(); } else statusTimer.stop();
+        });
+        frame.getContentPane().add(top, BorderLayout.NORTH);
+        frame.getContentPane().add(tabs, BorderLayout.CENTER);
+        frame.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { stats.setShowing(false); statusTimer.stop(); }
+            @Override public void windowActivated(java.awt.event.WindowEvent e) { stats.setShowing(tabs.getSelectedIndex() == statsTab); }
+        });
+        refreshStatus();
+        frame.setSize(680, 820);
+        frame.setLocationRelativeTo(null);
+    }
+
+    private final ArrayList<JLabel> statusLabels = new ArrayList<>();
+    private final ArrayList<JComboBox<String>> whoBoxes = new ArrayList<>();
+    private final JLabel foundLabel = new JLabel();
+
+    /** Each player's device: there or not; and every controller Windows can see right now. */
+    private void refreshStatus() {
+        for (int pl = 0; pl < statusLabels.size(); pl++) {
+            int dev = d.playerDevice(pl);
+            JLabel l = statusLabels.get(pl);
+            if (dev == Desktop.DEV_NONE) l.setText("");
+            else if (Desktop.deviceConnected(dev)) l.setText("<html><font color='#4CAF7A'>● connected</font></html>");
+            else l.setText("<html><font color='#E0605A'>● not found</font></html>");
+        }
+        StringBuilder b = new StringBuilder("<html>");
+        int n = 0;
+        for (int i = 0; i < 4; i++) if (Win32.xinput(i) != null) { b.append("● Xbox controller ").append(i + 1).append("<br>"); n++; }
+        for (int i = 0; i < 8; i++) if (Win32.joystick(i) != null) { b.append("● Game controller ").append(i + 1).append("<br>"); n++; }
+        if (n == 0) b.append(Win32.ok ? "No controllers plugged in or paired yet." : "Controllers only work on Windows.");
+        b.append("</html>");
+        foundLabel.setText(b.toString());
+    }
+
+    /** A tab's page: as wide as the window (text wraps, nothing runs off the side), scrolling down. */
+    static final class Page extends JPanel implements javax.swing.Scrollable {
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(java.awt.Rectangle r, int o, int d) { return 16; }
+        @Override public int getScrollableBlockIncrement(java.awt.Rectangle r, int o, int d) { return r.height - 32; }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+    }
+
+    private static JPanel page() {
+        JPanel root = new Page();
+        root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
+        root.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        return root;
+    }
+
+    private static JScrollPane scrollOf(JPanel page) {
+        page.add(Box.createVerticalGlue());
+        JScrollPane sc = new JScrollPane(page);
+        sc.setBorder(null);
+        sc.getVerticalScrollBar().setUnitIncrement(16);
+        sc.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        return sc;
+    }
+
+    private static JTextArea textBlock(String text) {
+        JTextArea t = new JTextArea(text);
         t.setEditable(false);
         t.setLineWrap(true);
         t.setWrapStyleWord(true);
@@ -196,25 +373,7 @@ final class DesktopSettings {
         t.setFont(new JLabel().getFont());
         t.setBorder(null);
         ((javax.swing.text.DefaultCaret) t.getCaret()).setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
-        help.add(t, full(0));
-        add(root, help);
-
-        scroll = new JScrollPane(root);
-        scroll.setBorder(null);
-        scroll.getVerticalScrollBar().setUnitIncrement(16);
-        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        stats = new DesktopStats(d);
-        javax.swing.JTabbedPane tabs = new javax.swing.JTabbedPane();
-        tabs.addTab("Settings", scroll);
-        tabs.addTab("Stats", stats.panel());
-        tabs.addChangeListener(e -> stats.setShowing(tabs.getSelectedIndex() == 1));
-        frame.getContentPane().add(tabs, BorderLayout.CENTER);
-        frame.addWindowListener(new java.awt.event.WindowAdapter() {
-            @Override public void windowClosing(java.awt.event.WindowEvent e) { stats.setShowing(false); }
-            @Override public void windowActivated(java.awt.event.WindowEvent e) { stats.setShowing(tabs.getSelectedIndex() == 1); }
-        });
-        frame.setSize(660, 820);
-        frame.setLocationRelativeTo(null);
+        return t;
     }
 
     /** Saves a setting and applies it to the running stickmen. */
@@ -292,17 +451,6 @@ final class DesktopSettings {
         row(p, 2, "Class", cls);
         row(p, 3, "Melee", melee);
         row(p, 4, "Ranged", ranged);
-        JCheckBox ctl = new JCheckBox("Control him: WASD move and jump, J attack, K special",
-                prefs.get(Desktop.KEY_CONTROL, -1) == slot);
-        ctl.setToolTipText("<html>W/A/S/D (or the arrow keys) walk; the key pointing away from his wall jumps, press it again in the air to double jump.<br>"
-                + "J swings or punches the way you're holding. K fires his ranged weapon (hold it), or for benders a move picked by direction.<br>"
-                + "On the desktop the keys work whatever window you're in, so switch this off to type normally.</html>");
-        ctl.addActionListener(e -> {
-            set(Desktop.KEY_CONTROL, ctl.isSelected() ? slot : -1);
-            for (int i = 0; i < controlBoxes.size(); i++) if (i != slot) controlBoxes.get(i).setSelected(false);
-        });
-        controlBoxes.add(ctl);
-        p.add(ctl, full(5));
         slotPanels.add(p);
         weaponBoxes.add(new JComboBox[]{cls, melee, ranged, team});
         return p;
@@ -320,7 +468,6 @@ final class DesktopSettings {
             b[1].setEnabled(on && weapons);
             b[2].setEnabled(on && weapons);
             for (Component c : slotPanels.get(i).getComponents()) if (c instanceof JLabel) c.setEnabled(on);
-            if (i < controlBoxes.size()) controlBoxes.get(i).setEnabled(on);
         }
     }
 
@@ -354,13 +501,18 @@ final class DesktopSettings {
     // ---------- layout helpers ----------
     private static void add(JPanel root, JPanel p) {
         p.setAlignmentX(Component.LEFT_ALIGNMENT);
-        p.setMaximumSize(new Dimension(Integer.MAX_VALUE, p.getPreferredSize().height + 400));
         root.add(p);
         root.add(Box.createVerticalStrut(10));
     }
 
+    /** A titled block exactly as tall as what's in it (so pages stack neatly from the top). */
+    static final class Section extends JPanel {
+        Section() { super(new GridBagLayout()); }
+        @Override public Dimension getMaximumSize() { return new Dimension(Integer.MAX_VALUE, getPreferredSize().height); }
+    }
+
     private static JPanel section(String title) {
-        JPanel p = new JPanel(new GridBagLayout());
+        JPanel p = new Section();
         p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createTitledBorder(title),
                 BorderFactory.createEmptyBorder(4, 8, 6, 8)));
         return p;

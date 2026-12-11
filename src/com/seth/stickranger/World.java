@@ -116,7 +116,11 @@ final class World {
 
     int spawnMult = 1;       // 0..50
     int maxEnemies = 8;      // slimes and bats on screen at once, 1..100
-    float timeScale = 1f;    // game speed, 0..1: the host feeds ticks this much slower and draws in between
+    float timeScale = 1f;
+    /** Which sides of the screen stickmen may use (BOTTOM, RIGHT, TOP, LEFT). */
+    final boolean[] edgeOn = {true, true, true, true};
+    /** Put (or thrown) onto a side, a stickman stays on it and fights his way back if he's knocked off. */
+    boolean stayPut = true;    // game speed, 0..1: the host feeds ticks this much slower and draws in between
     final boolean[] slotActive = {true, false, false, false};   // which of the four stickmen are out
     int respawnTicks = 250;  // 0 = no respawning
     float pvpMult = 0.1f;    // damage multiplier when a stickman hits a stickman
@@ -229,9 +233,10 @@ final class World {
             if (!slotActive[slot] || manInSlot(slot) != null) continue;
             Stick s = new Stick();
             s.slot = slot;
-            s.controlled = s.slot == controlledSlot;
-            float x = gw * (0.2f + 0.6f * ((s.slot * 0.37f + rnd.nextFloat() * 0.2f) % 1f));
-            spawnMan(s, x, maxY, BOTTOM);
+            s.controlled = controlledSlots[s.slot];
+            int e = spawnEdge();
+            float[] pt = pointOnEdge(e, 0.2f + 0.6f * ((s.slot * 0.37f + rnd.nextFloat() * 0.2f) % 1f));
+            spawnMan(s, pt[0], pt[1], e);
             int at = 0;
             while (at < men.size() && men.get(at).slot < slot) at++;
             men.add(at, s);                               // kept in slot order
@@ -246,7 +251,7 @@ final class World {
         s.team = slotTeam[s.slot];
         s.edge = e;
         s.attached = true;
-        s.thrown = false;                 // (topLock stays: a stickman who lives up top goes back there)
+        s.thrown = false;                 // (homeEdge stays: a stickman who lives on a side goes back there)
         s.dir = rnd.nextBoolean() ? 1 : -1;
         s.turnTimer = 50 * (6 + rnd.nextInt(12));
         s.hp = Stick.MAX_HP;
@@ -438,11 +443,11 @@ final class World {
                     : Math.abs(perimDiff(me, perim(slime.floor, slime.x, slime.y)));
             float foeDiff = foe == null || !foe.attached ? Float.MAX_VALUE
                     : perimDiff(me, perim(foe.edge, foe.body.feetX(), foe.body.feetY()));
-            boolean foeReachable = foe != null && foe.attached && !(s.topLock && s.edge == TOP && foe.edge != TOP);
+            boolean foeReachable = foe != null && foe.attached && !(s.onHome() && foe.edge != s.homeEdge);
             boolean free = s.swingTick < 0 && s.castTick < 0 && s.rangedTick < 0;
             boolean canLeap = free && s.leapCd <= 0 && !legsOut;
-            boolean onTopHome = s.topLock && s.edge == TOP;
-            boolean goHome = s.topLock && s.edge != TOP;          // knocked or jumped off the top: get back up
+            boolean onTopHome = s.onHome();
+            boolean goHome = s.homeEdge >= 0 && s.edge != s.homeEdge && edgeOn[s.homeEdge];   // knocked off his side: get back
 
             Stick hurtMate = s.cls == Stick.CLASS_NONE && s.melee == Stick.MELEE_STAFF && s.healCd <= 0 && free
                     ? pickHealTarget(s) : null;
@@ -451,7 +456,7 @@ final class World {
             if (goHome && !busyActing && !(foe != null && foeDist < 14)) {
                 walk = true;                                   // fight his way back to the top
                 s.running = true;
-                s.dir = dirToTop(s);
+                s.dir = dirToEdge(s, s.homeEdge);
                 if (s.cls == Stick.CLASS_NONE && s.rangedTick < 0) s.usingRanged = false;
                 if (canLeap && rnd.nextFloat() < 0.05f * s.agility) leapHome(s);
             } else if (!busyActing && considerRetreat(s, foe, foeDist, foeDiff, foeReachable)) {
@@ -623,16 +628,24 @@ final class World {
         // ---- attach / detach ----
         if (man.airborne >= StickBody.AIRBORNE_GRACE || man.dragJoint >= 0) s.attached = false;
         if (!s.attached && man.dragJoint < 0 && man.contactAny > 0 && s.hoverT <= 0) {
-            s.attached = true;
-            s.edge = chooseEdge(s);
-            if (s.thrown) s.topLock = s.edge == TOP;   // thrown somewhere: that's where he lives now
-            s.thrown = false;
+            int e = chooseEdge(s);
+            if (edgeOn[e]) {
+                s.attached = true;
+                s.edge = e;
+                if (s.thrown) s.homeEdge = stayPut ? e : -1;   // thrown somewhere: that's where he lives now
+                s.thrown = false;
+            } else s.edge = fallbackEdge(e);           // a side that's switched off: he falls away to another
+        }
+        if (s.attached && !edgeOn[s.edge]) {            // his side was just switched off
+            s.attached = false;
+            man.airborne = StickBody.AIRBORNE_GRACE;
+            s.edge = fallbackEdge(s.edge);
         }
         // corners: hand over to the next edge, or turn around if parked on the top
         if (s.attached && (fwdX != 0 || fwdY != 0)) {
             float fx = man.feetX(), fy = man.feetY();
             float ahead = fwdX > 0 ? maxX - fx : fwdX < 0 ? fx - minC : fwdY > 0 ? maxY - fy : fy - minC;
-            if (s.topLock && s.edge == TOP) {
+            if (s.onHome() || !edgeOn[(s.edge + s.dir + 4) % 4]) {   // stay on his side; never round onto a switched-off one
                 if (ahead < 6) { s.dir = -s.dir; s.turnTimer = 50 * (6 + rnd.nextInt(12)); }
             } else if (ahead < 3.5f) {
                 s.edge = (s.edge + s.dir + 4) % 4;
@@ -683,7 +696,7 @@ final class World {
      */
     boolean considerRetreat(Stick s, Stick foe, float foeDist, float foeDiff, boolean foeReachable) {
         if (s.retreatT > 0) s.retreatT--;
-        if (foe == null || s.topLock) { s.retreatT = 0; return false; }
+        if (foe == null || s.homeEdge >= 0) { s.retreatT = 0; return false; }
         if (s.hp < Stick.MAX_HP * (0.15f + 0.3f * s.caution) && foeDist < 70 && s.retreatT == 0 && rnd.nextFloat() < 0.05f)
             s.retreatT = 60 + rnd.nextInt(60);
         if (s.retreatT <= 0) return false;
@@ -710,7 +723,7 @@ final class World {
         for (Stick m : men) {
             if (m == s || m.dead || m.team != s.team || !m.attached) continue;
             float d = perimDiff(me, perim(m.edge, m.body.feetX(), m.body.feetY()));
-            if (Math.abs(d) < md && !(s.topLock && s.edge == TOP && m.edge != TOP)) { md = Math.abs(d); mdiff = d; mate = m; }
+            if (Math.abs(d) < md && !(s.onHome() && m.edge != s.homeEdge)) { md = Math.abs(d); mdiff = d; mate = m; }
         }
         if (mate != null && md > 60) { s.dir = mdiff >= 0 ? 1 : -1; return true; }
         if (mate != null && md < 22 && rnd.nextFloat() < 0.98f) {
@@ -1070,9 +1083,15 @@ final class World {
         int best = s.edge;
         float bestScore = -1;
         for (int e = 0; e < 4; e++) {
-            if (b.contacts[e] == 0) continue;
+            if (b.contacts[e] == 0 || !edgeOn[e]) continue;
             float score = b.contacts[e] + (e == s.leapEdge ? 3 : 0);
             if (score > bestScore) { bestScore = score; best = e; }
+        }
+        if (!edgeOn[best]) {                     // came down on a side that's switched off: fall away from it
+            s.edge = fallbackEdge(best);
+            s.attached = false;
+            b.airborne = StickBody.AIRBORNE_GRACE;
+            return;
         }
         s.edge = best;
         s.attached = true;
@@ -1148,7 +1167,7 @@ final class World {
             if (rnd.nextFloat() > DODGE_CHANCE * (0.7f + 0.35f * s.agility)) return;
             float side = offX * T[s.edge][0] + offY * T[s.edge][1];
             float sgn = Math.abs(side) < 0.5f ? (rnd.nextBoolean() ? 1 : -1) : Math.signum(side);
-            if (s.topLock && s.edge == TOP) alongSurface = 0;          // stay on the ceiling: roll
+            if (s.onHome() && s.edge == TOP) alongSurface = 0;         // stay on the ceiling: roll
             if (alongSurface > 0.6f) hop(s, sgn * 6, 1);                 // jump the shot
             else { s.rollT = 16; s.rollDir = (int) sgn; s.dir = (int) sgn; recordGhost(s); }
             return;
@@ -1227,7 +1246,7 @@ final class World {
         float bestScore = -1;
         float x = ggX(), y = ggY();
         for (int e = 0; e < 4; e++) {
-            if (s.body.contacts[e] == 0) continue;
+            if (s.body.contacts[e] == 0 || !edgeOn[e]) continue;
             float score = s.body.contacts[e];
             if (s.thrown) score += 2f * Math.max(0, D[e][0] * x + D[e][1] * y);
             else if (e == s.edge) score += 5;
@@ -1264,7 +1283,7 @@ final class World {
         float me = perim(s.edge, s.body.feetX(), s.body.feetY());
         for (Slime sl : slimes) {
             if (sl.spawnT < Slime.SPAWN_TICKS) continue;
-            if (s.topLock && s.edge == TOP && sl.floor != TOP) continue;   // can't leave the top
+            if (s.onHome() && sl.floor != s.homeEdge) continue;      // won't leave his side
             float d = Math.abs(perimDiff(me, perim(sl.floor, sl.x, sl.y)));
             if (d < bd) { bd = d; best = sl; }
         }
@@ -1946,16 +1965,25 @@ final class World {
     // ================= the player's stickman =================
     /** Only one stickman at a time is the player's (slot, or -1 for none). */
     void setControlled(int slot) {
-        for (Stick s : men) {
-            boolean on = s.slot == slot;
-            if (s.controlled && !on) { s.inLeft = s.inRight = s.inUp = s.inDown = s.inAttack = s.inSpecial = false; }
-            s.controlled = on;
-            if (on) { s.act = Stick.ACT_NONE; s.topLock = false; }
-        }
-        controlledSlot = slot;
+        boolean[] m = new boolean[4];
+        if (slot >= 0) m[slot] = true;
+        setControlled(m);
     }
 
-    int controlledSlot = -1;
+    /** Which stickmen the players have (one per player). */
+    void setControlled(boolean[] mask) {
+        for (int i = 0; i < 4; i++) controlledSlots[i] = mask[i];
+        for (Stick s : men) {
+            boolean on = controlledSlots[s.slot];
+            if (s.controlled && !on) { s.inLeft = s.inRight = s.inUp = s.inDown = s.inAttack = s.inSpecial = false; }
+            s.controlled = on;
+            if (on && !s.controlled) { s.act = Stick.ACT_NONE; s.homeEdge = -1; }
+            if (!on) { s.inLeft = s.inRight = s.inUp = s.inDown = s.inAttack = s.inSpecial = s.inJump = false; s.aimSet = false; }
+            s.controlled = on;
+        }
+    }
+
+    final boolean[] controlledSlots = new boolean[4];
 
     /**
      * Smash-style keys. The arrows (WASD) are screen directions: along his
@@ -1971,7 +1999,9 @@ final class World {
         int e = s.attached ? s.edge : BOTTOM;
         float upX = -D[e][0], upY = -D[e][1], tx = T[e][0], ty = T[e][1];
         float along = ix * tx + iy * ty, away = ix * upX + iy * upY;
-        boolean awayNow = away > 0.5f, jump = awayNow && !s.prevAway;
+        boolean awayNow = away > 0.5f, jump = (awayNow && !s.prevAway) || (s.inJump && !s.prevJump);
+        s.prevJump = s.inJump;
+        if (s.inJump) awayNow = true;                    // a jump button: "away from his wall", whichever wall
         boolean attack = s.inAttack && !s.prevAttack, special = s.inSpecial && !s.prevSpecial;
         s.prevAway = awayNow;
         s.prevAttack = s.inAttack;
@@ -2018,10 +2048,11 @@ final class World {
         }
         // where he's aiming: the way you're holding, or the way he faces
         float ax = ix, ay = iy;
+        float nx = s.neckX(), ny = s.neckY();
+        if (s.aimSet && Math.hypot(s.aimX - nx, s.aimY - ny) > 2) { ax = s.aimX - nx; ay = s.aimY - ny; }   // the mouse
         if (ax == 0 && ay == 0) { ax = tx * s.dir; ay = ty * s.dir; }
         float al = (float) Math.hypot(ax, ay);
         ax /= al; ay /= al;
-        float nx = s.neckX(), ny = s.neckY();
         s.playerTX = nx + ax * 60; s.playerTY = ny + ay * 60;
         if (s.cls == Stick.CLASS_NONE) {
             if (attack && !s.armROut() && s.swingTick < 0 && s.castTick < 0 && s.swingCd <= 0) {
@@ -2188,26 +2219,73 @@ final class World {
         return BOTTOM;
     }
 
-    /** Which way to walk along the perimeter to reach the top edge soonest. */
-    int dirToTop(Stick s) {
-        switch (s.edge) {
-            case RIGHT: return 1;              // up the right wall
-            case LEFT: return -1;              // up the left wall
-            case BOTTOM: return s.body.feetX() > gw / 2f ? 1 : -1;   // to the nearer wall first
-            default: return s.dir;
+    /**
+     * Which way to walk round the screen to reach side `e`: the shorter way,
+     * unless that way crosses a side that's switched off.
+     */
+    int dirToEdge(Stick s, int e) {
+        if (s.edge == e) return s.dir;
+        float[] mid = edgeMid(e);
+        int pref = perimDiff(perim(s.edge, s.body.feetX(), s.body.feetY()), perim(e, mid[0], mid[1])) >= 0 ? 1 : -1;
+        for (int d : new int[]{pref, -pref}) {
+            boolean ok = true;
+            for (int k = (s.edge + d + 4) % 4; k != e; k = (k + d + 4) % 4) if (!edgeOn[k]) { ok = false; break; }
+            if (ok) return d;
+        }
+        return pref;
+    }
+
+    float[] edgeMid(int e) {
+        switch (e) {
+            case BOTTOM: return new float[]{(minC + maxX) / 2, maxY};
+            case TOP: return new float[]{(minC + maxX) / 2, minC};
+            case RIGHT: return new float[]{maxX, (minC + maxY) / 2};
+            default: return new float[]{minC, (minC + maxY) / 2};
         }
     }
 
-    /** A leap back up to the top, when it's within reach. */
+    /** A leap back to his home side, aimed at the nearest point of it, when it's within reach. */
     void leapHome(Stick s) {
-        float fx = s.body.feetX(), fy = s.body.feetY();
-        float tx, dist;
-        if (s.edge == RIGHT) { tx = maxX - 10 - rnd.nextFloat() * 14; dist = fy - minC; }
-        else if (s.edge == LEFT) { tx = minC + 10 + rnd.nextFloat() * 14; dist = fy - minC; }
-        else { tx = clampF(fx + (rnd.nextFloat() - 0.5f) * 30, minC + 6, maxX - 6); dist = maxY - minC; }
-        if (dist > LEAP_RANGE) return;
-        startLeap(s, tx, minC + 6, TOP, 1, 0);
+        int e = s.homeEdge;
+        if (e < 0) return;
+        float fx = s.body.feetX(), fy = s.body.feetY(), tx, ty;
+        switch (e) {
+            case BOTTOM: tx = clampF(fx + (rnd.nextFloat() - 0.5f) * 30, minC + 8, maxX - 8); ty = maxY; break;
+            case TOP: tx = clampF(fx + (rnd.nextFloat() - 0.5f) * 30, minC + 8, maxX - 8); ty = minC; break;
+            case RIGHT: tx = maxX; ty = clampF(fy + (rnd.nextFloat() - 0.5f) * 30, minC + 8, maxY - 8); break;
+            default: tx = minC; ty = clampF(fy + (rnd.nextFloat() - 0.5f) * 30, minC + 8, maxY - 8);
+        }
+        if (Math.hypot(tx - fx, ty - fy) > LEAP_RANGE * 1.3f) return;
+        startLeap(s, tx - D[e][0] * 6, ty - D[e][1] * 6, e, 1, 0);
         s.leapCd = 70 + rnd.nextInt(50);
+    }
+
+    /** Where to fall to from a side that's switched off: the opposite side if it's on, else any that is. */
+    int fallbackEdge(int e) {
+        int o = (e + 2) % 4;
+        if (edgeOn[o]) return o;
+        for (int k : new int[]{BOTTOM, TOP, LEFT, RIGHT}) if (edgeOn[k]) return k;
+        return BOTTOM;
+    }
+
+    /** The side new stickmen start on: the floor if it's on. */
+    int spawnEdge() { return edgeOn[BOTTOM] ? BOTTOM : fallbackEdge(BOTTOM); }
+
+    /** A point `frac` of the way along side e (feet position). */
+    float[] pointOnEdge(int e, float frac) {
+        switch (e) {
+            case BOTTOM: return new float[]{minC + (maxX - minC) * frac, maxY};
+            case TOP: return new float[]{minC + (maxX - minC) * frac, minC};
+            case RIGHT: return new float[]{maxX, minC + (maxY - minC) * frac};
+            default: return new float[]{minC, minC + (maxY - minC) * frac};
+        }
+    }
+
+    void setEdge(int e, boolean on) {
+        edgeOn[e] = on;
+        boolean any = false;
+        for (boolean b : edgeOn) any |= b;
+        if (!any) edgeOn[BOTTOM] = true;                 // there's always somewhere to stand
     }
 
     /** Plain shurikens have 3 or 4 points; the exploding kind 3 to 5. */
@@ -2666,6 +2744,7 @@ final class World {
         for (int tries = 0; tries < 12; tries++) {
             a.p = rnd.nextFloat() * L;
             a.place(this);
+            if (!edgeOn[a.floor]) continue;
             if (far.dead || Math.hypot(far.body.feetX() - a.x, far.body.feetY() - a.y) > 40) break;
         }
         a.dir = rnd.nextBoolean() ? 1 : -1;
@@ -2726,8 +2805,8 @@ final class World {
             for (int j = 0; j < StickBody.N; j++) if (s.body.pinned[j]) bend.stunBurst(s.body.x[j], s.body.y[j], s.holder[j]);
             s.clearStuns();
         }
-        s.lockBeforeGrab = s.topLock;
-        s.topLock = false;
+        s.homeBeforeGrab = s.homeEdge;
+        s.homeEdge = -1;
         s.body.grab(x, y);
         s.attached = false;
         bend.cancel(s);
@@ -2761,11 +2840,11 @@ final class World {
         }
         int best = -1;
         for (int e = 0; e < 4; e++) if (near[e] > 0 && (best < 0 || near[e] > near[best])) best = e;
-        if (best >= 0 && speed < 3) {
+        if (best >= 0 && speed < 3 && edgeOn[best]) {
             s.edge = best;
             s.attached = true;
             s.thrown = false;
-            s.topLock = best == TOP;
+            s.homeEdge = stayPut ? best : -1;
             man.airborne = 0;
         } else {
             s.thrown = true;
@@ -2776,7 +2855,7 @@ final class World {
     void tap(Stick s) {
         if (s.dead) return;
         s.thrown = false;
-        s.topLock = s.lockBeforeGrab;
+        s.homeEdge = s.homeBeforeGrab;
         s.dir = -s.dir;
         s.turnTimer = 50 * (6 + rnd.nextInt(12));
         s.body.impulse(-D[s.edge][0] * 2.2f, -D[s.edge][1] * 2.2f);
@@ -3297,9 +3376,10 @@ final class World {
             s.resetStats();
             s.dead = false;
             s.thrown = false;
-            float x = gw * (0.2f + 0.6f * ((s.slot * 0.37f + rnd.nextFloat() * 0.2f) % 1f));
-            spawnMan(s, x, maxY, BOTTOM);
-            s.topLock = false;
+            int e = spawnEdge();
+            float[] pt = pointOnEdge(e, 0.2f + 0.6f * ((s.slot * 0.37f + rnd.nextFloat() * 0.2f) % 1f));
+            spawnMan(s, pt[0], pt[1], e);
+            s.homeEdge = -1;
             s.raysAfter = 0;
         }
         slimeTimer = batTimer = armTimer = 50 * 20;
@@ -3745,9 +3825,11 @@ final class World {
                     if (stT >= 14) { state = WALK; stT = 0; stateLen = 120 + w.rnd.nextInt(160); }
             }
             lbx = bx; lby = by; lx = x; ly = y;
+            float was = p;
             p = (p + dir * speed) % L;
             if (p < 0) p += L;
             place(w);
+            if (!w.edgeOn[floor]) { p = was; dir = -dir; place(w); }     // a side that's switched off: turn back
             facing = dir;
             roll += dir * speed / R0;
             if (state == ROLL && speed > 1.2f) {

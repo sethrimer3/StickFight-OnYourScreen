@@ -108,7 +108,7 @@ final class Bend {
         float[] t = targetOf(ref);
         w.faceToward(s, t[0], t[1]);
         if (ref == foe && canLeap && foeDist > 50 && foeDist < World.LEAP_RANGE && rnd.nextFloat() < 0.02f
-                && !(s.topLock && s.edge == World.TOP && foe.edge != World.TOP)) {
+                && !(s.onHome() && foe.edge != s.homeEdge)) {
             w.leapAt(s, foe);
             return false;
         }
@@ -118,7 +118,7 @@ final class Bend {
         float pref = s.cls == FIRE ? 38 : s.cls == EARTH ? 55 : s.cls == TECH ? 75 : 65;
         float d = (float) Math.hypot(t[0] - s.neckX(), t[1] - s.neckY());
         int te = edgeOf(ref);
-        if (d > pref && te >= 0 && !(s.topLock && s.edge == World.TOP && te != World.TOP)) {
+        if (d > pref && te >= 0 && !(s.onHome() && te != s.homeEdge)) {
             float[] f = feetOf(ref);
             s.dir = w.perimDiff(me, w.perim(te, f[0], f[1])) >= 0 ? 1 : -1;
             return true;
@@ -254,7 +254,7 @@ final class Bend {
                 if (melee && s.shieldT <= 0 && s.cdShield <= 0 && s.hp < Stick.MAX_HP * 0.7f) { shieldUp(s); return true; }
                 if (melee && s.swingCd <= 0) { w.startSwing(s, t[0], t[1]); return true; }       // energy blade
                 if (s.swingTick >= 0) return true;
-                if (s.hoverT <= 0 && s.cdF <= 0 && s.attached && d > 30 && !(s.topLock && s.edge == World.TOP)) {
+                if (s.hoverT <= 0 && s.cdF <= 0 && s.attached && d > 30 && !s.onHome()) {
                     if (rnd.nextFloat() < 0.35f) hoverUp(s, t);
                     else rocketJump(s, ref);                    // a big rocket jump somewhere else on the screen
                     return true;
@@ -785,6 +785,7 @@ final class Bend {
             ty = f[1] + World.T[e][1] * side;
         } else {
             e = rnd.nextInt(4);
+            for (int k = 0; k < 4 && !w.edgeOn[e]; k++) e = (e + 1) % 4;   // only sides that are switched on
             float along = 0.15f + rnd.nextFloat() * 0.7f;
             switch (e) {
                 case World.BOTTOM: tx = w.minC + (w.maxX - w.minC) * along; ty = w.maxY; break;

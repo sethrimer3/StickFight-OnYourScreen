@@ -57,6 +57,8 @@ public final class Desktop {
             KEY_TEAM = "team", KEY_PVP = "pvpPct", KEY_MELEE = "melee", KEY_RANGED = "ranged",
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
             KEY_SCREEN = "screen", KEY_LEVELS = "levels", KEY_DARK = "dark", KEY_CONTROL = "control",
+            KEY_PDEV = "playerDevice", KEY_PSTICK = "playerStick", KEY_PLAYOUT = "playerLayout",
+            KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut",
             KEY_MAX_ENEMIES = "maxEnemies", KEY_ACTIVE = "active", KEY_SPEED = "speed",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
@@ -385,7 +387,14 @@ public final class Desktop {
         world.spawnMult = Math.max(0, Math.min(50, prefs.get(KEY_SPAWN, 1)));
         world.maxEnemies = Math.max(1, Math.min(100, prefs.get(KEY_MAX_ENEMIES, 8)));
         world.timeScale = Math.max(0, Math.min(10, prefs.get(KEY_SPEED, 10))) / 10f;
-        world.setControlled(prefs.get(KEY_CONTROL, -1));
+        boolean[] mask = new boolean[4];
+        for (int p = 0; p < PLAYERS; p++) {
+            int slot = playerStick(p);
+            if (playerDevice(p) != DEV_NONE && slot >= 0) mask[slot] = true;
+        }
+        world.setControlled(mask);
+        for (int e = 0; e < 4; e++) world.setEdge(e, prefs.get(KEY_EDGE + e, 1) != 0);
+        world.stayPut = prefs.get(KEY_STAYPUT, 1) != 0;
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.get(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.get(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
@@ -478,17 +487,124 @@ public final class Desktop {
         return Win32.ok ? Win32.keyDown(vk) : held.contains(awt);
     }
 
-    /** WASD (or the arrows) to move and jump, J to attack, K for the special. */
+    // ---------- players: who plays which stickman, with what ----------
+    static final int PLAYERS = 4;
+    static final int DEV_NONE = 0, DEV_KB1 = 1, DEV_KB2 = 2, DEV_XBOX = 10, DEV_PAD = 20;   // +0..3 Xbox, +0..7 other pads
+    static final int VK_SPACE = 0x20, VK_PERIOD = 0xBE, VK_SLASH = 0xBF, VK_RSHIFT = 0xA1, VK_LBUTTON = 0x01, VK_RBUTTON = 0x02;
+
+    /** Device for player p. (Older settings had one keyboard player: that's player 1.) */
+    int playerDevice(int p) {
+        int old = prefs.get(KEY_CONTROL, -1);
+        return prefs.get(KEY_PDEV + p, p == 0 && old >= 0 ? DEV_KB1 : DEV_NONE);
+    }
+
+    int playerStick(int p) {
+        int old = prefs.get(KEY_CONTROL, -1);
+        return prefs.get(KEY_PSTICK + p, p == 0 ? old : -1);
+    }
+
+    /** Every player's device, read into the stickman he plays. */
     private void readKeys() {
-        Stick p = null;
-        for (Stick s : world.men) if (s.controlled) p = s;
-        if (p == null) return;
-        p.inLeft = key(VK_A, java.awt.event.KeyEvent.VK_A) || key(VK_LEFT, java.awt.event.KeyEvent.VK_LEFT);
-        p.inRight = key(VK_D, java.awt.event.KeyEvent.VK_D) || key(VK_RIGHT, java.awt.event.KeyEvent.VK_RIGHT);
-        p.inUp = key(VK_W, java.awt.event.KeyEvent.VK_W) || key(VK_UP, java.awt.event.KeyEvent.VK_UP);
-        p.inDown = key(VK_S, java.awt.event.KeyEvent.VK_S) || key(VK_DOWN, java.awt.event.KeyEvent.VK_DOWN);
-        p.inAttack = key(VK_J, java.awt.event.KeyEvent.VK_J);
-        p.inSpecial = key(VK_K, java.awt.event.KeyEvent.VK_K);
+        for (int p = 0; p < PLAYERS; p++) {
+            int dev = playerDevice(p), slot = playerStick(p);
+            if (dev == DEV_NONE || slot < 0) continue;
+            Stick st = world.manInSlot(slot);
+            if (st == null) continue;
+            st.aimSet = false;
+            st.inJump = false;
+            if (dev == DEV_KB1) {
+                // WASD, J attack, K special, space jump; in window mode the mouse aims, left click attacks, right click special
+                st.inLeft = key(VK_A, java.awt.event.KeyEvent.VK_A);
+                st.inRight = key(VK_D, java.awt.event.KeyEvent.VK_D);
+                st.inUp = key(VK_W, java.awt.event.KeyEvent.VK_W);
+                st.inDown = key(VK_S, java.awt.event.KeyEvent.VK_S);
+                st.inAttack = key(VK_J, java.awt.event.KeyEvent.VK_J);
+                st.inSpecial = key(VK_K, java.awt.event.KeyEvent.VK_K);
+                st.inJump = key(VK_SPACE, java.awt.event.KeyEvent.VK_SPACE);
+                if (windowed && canvas.isShowing()) {
+                    PointerInfo pi = MouseInfo.getPointerInfo();
+                    if (pi != null) {
+                        Point c = canvas.getLocationOnScreen(), m = pi.getLocation();
+                        if (m.x >= c.x && m.y >= c.y && m.x < c.x + canvas.getWidth() && m.y < c.y + canvas.getHeight()) {
+                            st.aimSet = true;
+                            st.aimX = (m.x - c.x - offX) / (float) P;
+                            st.aimY = (m.y - c.y - offY) / (float) P;
+                            if (dragIdx < 0) {
+                                st.inAttack |= key(VK_LBUTTON, -1) || mouseHeld[0];
+                                st.inSpecial |= key(VK_RBUTTON, -1) || mouseHeld[1];
+                            }
+                        }
+                    }
+                }
+            } else if (dev == DEV_KB2) {
+                // the arrow keys, period attack, slash special, right shift jump
+                st.inLeft = key(VK_LEFT, java.awt.event.KeyEvent.VK_LEFT);
+                st.inRight = key(VK_RIGHT, java.awt.event.KeyEvent.VK_RIGHT);
+                st.inUp = key(VK_UP, java.awt.event.KeyEvent.VK_UP);
+                st.inDown = key(VK_DOWN, java.awt.event.KeyEvent.VK_DOWN);
+                st.inAttack = key(VK_PERIOD, java.awt.event.KeyEvent.VK_PERIOD);
+                st.inSpecial = key(VK_SLASH, java.awt.event.KeyEvent.VK_SLASH);
+                st.inJump = key(VK_RSHIFT, -1);
+            } else {
+                Win32.Pad pad = dev >= DEV_PAD ? Win32.joystick(dev - DEV_PAD) : Win32.xinput(dev - DEV_XBOX);
+                if (pad == null) { st.inLeft = st.inRight = st.inUp = st.inDown = st.inAttack = st.inSpecial = false; continue; }
+                float dz = 0.45f;
+                st.inLeft = pad.x < -dz || pad.dLeft;
+                st.inRight = pad.x > dz || pad.dRight;
+                st.inUp = pad.y < -dz || pad.dUp;
+                st.inDown = pad.y > dz || pad.dDown;
+                int b = pad.buttons;
+                if (dev < DEV_PAD) {
+                    // Xbox: A jump, X / RB attack, B / Y special, LB jump
+                    st.inJump = (b & (Win32.XI_A | Win32.XI_LB)) != 0;
+                    st.inAttack = (b & (Win32.XI_X | Win32.XI_RB)) != 0;
+                    st.inSpecial = (b & (Win32.XI_B | Win32.XI_Y)) != 0;
+                } else if (prefs.get(KEY_PLAYOUT + p, 0) == 1) {
+                    // PlayStation (as Windows numbers them: square 1, cross 2, circle 3, triangle 4; L1 5, R1 6)
+                    st.inAttack = (b & (1 | 32)) != 0;
+                    st.inJump = (b & (2 | 16)) != 0;
+                    st.inSpecial = (b & (4 | 8)) != 0;
+                } else {
+                    // Xbox-style button order: 1 A jump, 2 B special, 3 X attack, 4 Y special, 5 LB jump, 6 RB attack
+                    st.inJump = (b & (1 | 16)) != 0;
+                    st.inSpecial = (b & (2 | 8)) != 0;
+                    st.inAttack = (b & (4 | 32)) != 0;
+                }
+            }
+        }
+    }
+
+    /** Mouse buttons as Swing heard them, for when Windows' key state isn't available. */
+    final boolean[] mouseHeld = new boolean[2];
+
+    /** What's plugged in: names for the Controls tab. */
+    static String[] deviceNames() {
+        java.util.ArrayList<String> n = new java.util.ArrayList<>();
+        n.add("None");
+        n.add("Keyboard & mouse (WASD, J, K, space)");
+        n.add("Keyboard 2 (arrows, period, slash, right shift)");
+        for (int i = 0; i < 4; i++) n.add("Xbox controller " + (i + 1));
+        for (int i = 0; i < 8; i++) n.add("Game controller " + (i + 1));
+        return n.toArray(new String[0]);
+    }
+
+    static int deviceId(int index) {
+        if (index <= 2) return index;
+        if (index <= 6) return DEV_XBOX + index - 3;
+        return DEV_PAD + index - 7;
+    }
+
+    static int deviceIndex(int id) {
+        if (id <= 2) return id;
+        if (id < DEV_PAD) return 3 + id - DEV_XBOX;
+        return 7 + id - DEV_PAD;
+    }
+
+    /** Is this device there right now? (Keyboards always are.) */
+    static boolean deviceConnected(int id) {
+        if (id == DEV_NONE) return false;
+        if (id <= DEV_KB2) return true;
+        return id >= DEV_PAD ? Win32.joystick(id - DEV_PAD) != null : Win32.xinput(id - DEV_XBOX) != null;
     }
 
     static final class KeyTracker implements java.awt.KeyEventDispatcher {
@@ -540,7 +656,9 @@ public final class Desktop {
 
     // ---------- mouse ----------
     void press(MouseEvent e) {
-        if (e.isPopupTrigger()) { popup(e); return; }
+        if (SwingUtilities.isLeftMouseButton(e)) mouseHeld[0] = true;
+        if (SwingUtilities.isRightMouseButton(e)) mouseHeld[1] = true;
+        if (e.isPopupTrigger() && !keyboardPlayer()) { popup(e); return; }
         if (!SwingUtilities.isLeftMouseButton(e)) return;
         float gx = (e.getX() - offX) / (float) P, gy = (e.getY() - offY) / (float) P;
         int idx = manAt(gx, gy);
@@ -559,7 +677,9 @@ public final class Desktop {
     }
 
     void release(MouseEvent e) {
-        if (e.isPopupTrigger()) { popup(e); return; }
+        if (SwingUtilities.isLeftMouseButton(e)) mouseHeld[0] = false;
+        if (SwingUtilities.isRightMouseButton(e)) mouseHeld[1] = false;
+        if (e.isPopupTrigger() && !keyboardPlayer()) { popup(e); return; }
         if (dragIdx < 0) return;
         int idx = dragIdx;
         dragIdx = -1;
@@ -570,6 +690,12 @@ public final class Desktop {
         float gx = (e.getX() - offX) / (float) P, gy = (e.getY() - offY) / (float) P;
         world.release(s);
         if (e.getWhen() - downTime < 250 && Math.hypot(gx - downX, gy - downY) < 3) world.tap(s);
+    }
+
+    /** Someone's playing with the keyboard and mouse (then right-click is his special, not the menu). */
+    boolean keyboardPlayer() {
+        for (int p = 0; p < PLAYERS; p++) if (playerDevice(p) == DEV_KB1 && playerStick(p) >= 0) return true;
+        return false;
     }
 
     /** Right-click in the window: the same things as the tray menu. */

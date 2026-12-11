@@ -93,6 +93,32 @@ public class MainActivity extends Activity {
                 i -> prefs.edit().putInt(StickService.KEY_LEVELS, i).apply());
         root.addView(world);
 
+        // ---- sides of the screen ----
+        LinearLayout sides = card("Sides of the screen");
+        sides.addView(text("Stickmen walk, stand and fight on the sides that are ticked.", 14, MUTED));
+        LinearLayout sideRow = row();
+        String[] sideNames = {"Bottom", "Right", "Top", "Left"};
+        final android.widget.CheckBox[] sideBoxes = new android.widget.CheckBox[4];
+        for (int e = 0; e < 4; e++) {
+            final int edge = e;
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText(sideNames[e]);
+            cb.setTextColor(TEXT);
+            cb.setChecked(prefs.getInt(StickService.KEY_EDGE + e, 1) != 0);
+            cb.setOnCheckedChangeListener((b, on) -> {
+                int count = 0;
+                for (android.widget.CheckBox x : sideBoxes) if (x.isChecked()) count++;
+                if (count == 0) { b.setChecked(true); return; }      // there's always somewhere to stand
+                prefs.edit().putInt(StickService.KEY_EDGE + edge, on ? 1 : 0).apply();
+            });
+            sideBoxes[e] = cb;
+            sideRow.addView(cb);
+        }
+        sides.addView(sideRow);
+        chipRow(sides, "Stay on the side I put them on", new String[]{"Off", "On"}, null, prefs.getInt(StickService.KEY_STAYPUT, 1),
+                i -> prefs.edit().putInt(StickService.KEY_STAYPUT, i).apply());
+        root.addView(sides);
+
         // ---- stickmen ----
         for (int slot = 0; slot < 4; slot++) root.addView(slotCard(slot));
         refreshSlots();

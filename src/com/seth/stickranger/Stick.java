@@ -41,8 +41,10 @@ final class Stick {
     int dir = 1;
     boolean attached = true;
     boolean thrown = false;      // picked up and let go: real gravity until he lands
-    boolean topLock = false;     // put on the top edge: that's his home now; off it, he heads back
-    boolean lockBeforeGrab = false;
+    int homeEdge = -1;           // the side he was put on (World.stayPut): his home; off it, he heads back
+    int homeBeforeGrab = -1;
+
+    boolean onHome() { return homeEdge >= 0 && edge == homeEdge; }
     int turnTimer = 400;
     int bumpCd = 0, hitCd = 0, burnCd = 0, invuln = 0;
 
@@ -94,8 +96,10 @@ final class Stick {
 
     // the player's stickman (desktop): keys held this tick, and what they did last tick
     boolean controlled;
-    boolean inLeft, inRight, inUp, inDown, inAttack, inSpecial;
-    boolean prevAway, prevAttack, prevSpecial, usedDoubleJump;
+    boolean inLeft, inRight, inUp, inDown, inAttack, inSpecial, inJump;
+    boolean prevAway, prevAttack, prevSpecial, prevJump, usedDoubleJump;
+    boolean aimSet;              // aiming at a point (the mouse) rather than the way he's held
+    float aimX, aimY;
     int playerCdJ, playerCdK;
     float playerTX, playerTY;
 
