@@ -11,12 +11,18 @@ import com.seth.stickranger.World.Slime;
  *
  * Water: tai-chi hand circles that draw water up into a swirling orb, then a
  *   whip of water (a rope of points that ripples behind its head) lashed at
- *   the target; volleys of ice shards; ice walls that rise to block shots.
+ *   the target; volleys of ice shards that stick where they land and melt;
+ *   ice walls that rise to block shots and melt into puddles; a lobbed water
+ *   ball that bursts; a geyser that erupts under an enemy; a tidal wave
+ *   rolling along the ground. The water is real (Fluid): it splashes, pools
+ *   and soaks away.
  * Earth: stomp a boulder out of the ground, lift it, punch it in an arc;
  *   sand waves that roll along the surface and pop enemies up; stalagmites
  *   that shoot up under an enemy and launch him, or rise as shields.
  * Fire: fireball punch combos, a spinning fire kick, orange flame jets, fire
- *   from the feet on every leap, and rarely a charged lightning bolt.
+ *   from the feet on every leap, a fire nova bursting out all round him, a
+ *   lobbed fire bomb that rains burning embers, a wall of fire rising from the
+ *   ground, and rarely a charged lightning bolt. Fire turns water to steam.
  *
  * Ice and lightning are drawn the way TowerDefense's wizard tower draws them:
  * faceted crystal shards lit from the upper left inside one dark outline,
@@ -30,7 +36,8 @@ final class Bend {
     // moves
     static final int W_WHIP = 1, W_SHARDS = 2, WALL = 3, E_ROCK = 4, E_WAVE = 5, E_SPIKE = 6,
             F_COMBO = 7, F_JET = 8, F_KICK = 9, F_BOLT = 10,
-            T_BLASTER = 11, T_CANNON = 12, T_MISSILES = 13, T_LASER = 14;
+            T_BLASTER = 11, T_CANNON = 12, T_MISSILES = 13, T_LASER = 14,
+            W_BALL = 15, W_GEYSER = 16, W_WAVE = 17, F_RING = 18, F_BOMB = 19, F_WALL = 20;
 
     // tech palette: cyan energy, gunmetal hardware
     static final int[] PLASMA = {0xFF0A1A3A, 0xFF1E5FD0, 0xFF2FA8FF, 0xFF8FF8FF, 0xFFFFFFFF};
@@ -57,7 +64,8 @@ final class Bend {
 
     // damage (to stickmen it's scaled by World.pvpMult)
     static final int DMG_WHIP = 4, DMG_SHARD = 2, DMG_ROCK = 6, DMG_WAVE = 3, DMG_SPIKE = 5,
-            DMG_FIREBALL = 3, DMG_KICK = 4, DMG_BOLT = 8;
+            DMG_FIREBALL = 3, DMG_KICK = 4, DMG_BOLT = 8,
+            DMG_BALL = 3, DMG_GEYSER = 4, DMG_TIDE = 3, DMG_RING = 4, DMG_BOMB = 3;
 
     final World w;
     final Random rnd;
@@ -70,6 +78,10 @@ final class Bend {
     final ArrayList<Plasma> plasma = new ArrayList<>();
     final ArrayList<Missile> missiles = new ArrayList<>();
     final ArrayList<Ring> rings = new ArrayList<>();
+    final ArrayList<Lob> lobs = new ArrayList<>();
+    final ArrayList<Tide> tides = new ArrayList<>();
+    final ArrayList<FireWall> fireWalls = new ArrayList<>();
+    final ArrayList<StuckIce> stuckIce = new ArrayList<>();
 
     Bend(World w) {
         this.w = w;
@@ -156,7 +168,12 @@ final class Bend {
         }
         switch (s.cls) {
             case WATER:
+                if (along < 80 && s.cdC <= 0 && !(ref instanceof World.Bat) && rnd.nextFloat() < 0.5f) {
+                    start(s, W_GEYSER, 20, ref); s.cdC = 230; return true;
+                }
+                if (along < 110 && along > 14 && s.cdD <= 0 && rnd.nextFloat() < 0.5f) { start(s, W_WAVE, 16, ref); s.cdD = 280; return true; }
                 if (d < 115 && s.cdA <= 0) { start(s, W_WHIP, 34, ref); s.cdA = 85; return true; }
+                if (d < 160 && d > 25 && s.cdE <= 0) { start(s, W_BALL, 24, ref); s.cdE = 150; return true; }
                 if (d < 170 && s.cdB <= 0) { start(s, W_SHARDS, 22, ref); s.cdB = 130; return true; }
                 return false;
             case EARTH:
@@ -169,7 +186,12 @@ final class Bend {
                     if (rnd.nextFloat() < 0.35f) { start(s, F_BOLT, 62, ref); s.cdD = 650; return true; }
                     s.cdD = 150;
                 }
+                if (d < 26 && s.cdE <= 0 && rnd.nextFloat() < 0.5f) { start(s, F_RING, 20, ref); s.cdE = 220; return true; }
                 if (d < 20 && s.cdC <= 0) { start(s, F_KICK, 18, ref); s.cdC = 75; return true; }
+                if (ref instanceof Stick && along > 16 && along < 70 && s.cdWall <= 0 && rnd.nextFloat() < 0.4f) {
+                    start(s, F_WALL, 14, ref); s.cdWall = 320; return true;
+                }
+                if (d > 40 && d < 200 && s.cdF <= 0 && rnd.nextFloat() < 0.5f) { start(s, F_BOMB, 24, ref); s.cdF = 230; return true; }
                 if (d < 150 && s.cdA <= 0) { start(s, F_COMBO, 26, ref); s.cdA = 75; return true; }
                 if (d < World.FLAME_RANGE && s.cdB <= 0) { start(s, F_JET, 22, ref); s.cdB = 55; return true; }
                 return false;
@@ -378,6 +400,61 @@ final class Bend {
                 for (int foot = StickBody.FOOT_L; foot <= StickBody.FOOT_R; foot++) firePuff(s, b.x[foot], b.y[foot],
                         (b.x[foot] - b.px[foot]) * 0.4f, (b.y[foot] - b.py[foot]) * 0.4f, 14);
                 if (t == 9) hitAround(s, s.waistX(), s.waistY(), 16, DMG_KICK, 2.5f);
+                break;
+            case W_BALL: {
+                if (t < 14) {
+                    // a quick circle drawing water into an orb between the hands
+                    float th = t * 0.45f;
+                    float cx = nx + fx * 4 + upX * 1, cy = ny + fy * 4 + upY * 1, r = 3.5f;
+                    float c = (float) Math.cos(th), sn = (float) Math.sin(th);
+                    setHands(b, cx + (fx * c + upX * sn) * r, cy + (fy * c + upY * sn) * r,
+                            cx - (fx * c + upX * sn) * r, cy - (fy * c + upY * sn) * r, 0.25f);
+                    if (t % 2 == 0) gatherWater(s, (b.x[StickBody.HAND_R] + b.x[StickBody.HAND_L]) / 2,
+                            (b.y[StickBody.HAND_R] + b.y[StickBody.HAND_L]) / 2);
+                } else {
+                    setHands(b, nx + ax * 8.5f, ny + ay * 8.5f, nx + ax * 7, ny + ay * 7, 0.4f);
+                    if (t == 14) throwLob(s, false);
+                }
+                break;
+            }
+            case W_GEYSER: {
+                // palms down, then sweep them up: the ground under him bursts
+                float lift = t < 8 ? 0 : Math.min(1, (t - 8) / 4f);
+                setHands(b, nx + fx * 4 + dx * (5 - lift * 12), ny + fy * 4 + dy * (5 - lift * 12),
+                        nx + fx * 1 + dx * (5 - lift * 12), ny + fy * 1 + dy * (5 - lift * 12), 0.35f);
+                if (t == 8) geyser(s);
+                break;
+            }
+            case W_WAVE:
+                if (t < 8) setHands(b, nx - fx * 3 + dx * 5, ny - fy * 3 + dy * 5, nx - fx * 4 + dx * 3, ny - fy * 4 + dy * 3, 0.3f);
+                else {
+                    setHands(b, nx + fx * 8 + dx * 3, ny + fy * 8 + dy * 3, nx + fx * 7 + dx * 1, ny + fy * 7 + dy * 1, 0.35f);
+                    if (t == 8) tide(s);
+                }
+                break;
+            case F_RING: {
+                // fists pulled in, crouching... then thrown wide as the fire bursts out of him
+                if (t < 8) setHands(b, nx + fx * 1.5f + dx * 3, ny + fy * 1.5f + dy * 3, nx - fx * 1.5f + dx * 3, ny - fy * 1.5f + dy * 3, 0.35f);
+                else setHands(b, nx + fx * 8 + upX * 3, ny + fy * 8 + upY * 3, nx - fx * 8 + upX * 3, ny - fy * 8 + upY * 3, 0.45f);
+                if (t == 8) fireNova(s);
+                if (t < 8 && t % 2 == 0) firePuff(s, s.waistX(), s.waistY(), upX * 0.3f, upY * 0.3f, 8);
+                break;
+            }
+            case F_BOMB:
+                if (t < 12) {
+                    // wind up overhead, a ball of fire growing in the hand
+                    setHands(b, nx - fx * 3 + upX * 7, ny - fy * 3 + upY * 7, nx + fx * 3 + upX * 2, ny + fy * 3 + upY * 2, 0.3f);
+                    if (t % 2 == 0) firePuff(s, b.x[StickBody.HAND_R], b.y[StickBody.HAND_R], upX * 0.2f, upY * 0.2f, 7);
+                } else {
+                    setHands(b, nx + ax * 9, ny + ay * 9, nx - ax * 2, ny - ay * 2, 0.45f);
+                    if (t == 12) throwLob(s, true);
+                }
+                break;
+            case F_WALL:
+                // a stamp and both arms swept up: fire rises out of the ground between them
+                if (t < 6) setHands(b, nx + fx * 3 + dx * 6, ny + fy * 3 + dy * 6, nx + fx * 1 + dx * 6, ny + fy * 1 + dy * 6, 0.35f);
+                else setHands(b, nx + fx * 6 + upX * 6, ny + fy * 6 + upY * 6, nx + fx * 3 + upX * 7, ny + fy * 3 + upY * 7, 0.4f);
+                if (t == 6) fireWall(s);
                 break;
             case T_BLASTER: {
                 float lead = leadAngle(s, nx, ny, 6f);
@@ -1320,6 +1397,10 @@ final class Bend {
         tickLines();
         tickIceBolts();
         tickFireballs();
+        tickLobs();
+        tickTides();
+        tickFireWalls();
+        tickStuckIce();
         tickTech();
         for (int i = bolts.size() - 1; i >= 0; i--) if (++bolts.get(i).t >= bolts.get(i).life) bolts.remove(i);
         for (int i = glints.size() - 1; i >= 0; i--) {
@@ -1335,7 +1416,13 @@ final class Bend {
             Barrier b = barriers.get(i);
             World.src = b.owner;
             b.t++;
-            if (b.t >= b.life || b.hp <= 0) { shatter(b); barriers.remove(i); continue; }
+            if (b.ice && b.life - b.t < 70 && b.t % 5 == 0) melt(b, 1, 0.2f);   // dripping as it goes
+            if (b.t >= b.life || b.hp <= 0) {
+                if (b.ice) melt(b, b.hp <= 0 ? 6 : 16, b.hp <= 0 ? 1.4f : 0.4f);  // into a puddle (or a splash)
+                shatter(b);
+                barriers.remove(i);
+                continue;
+            }
             // a rising attack spike throws slimes standing over it
             if (b.attack && b.t <= b.growT) {
                 for (Slime sl : w.slimes) {
@@ -1471,6 +1558,12 @@ final class Bend {
             if (!splash && hitAt(l.team, l.x[0], l.y[0], 5, DMG_WHIP, hvx * 0.6f, hvy * 0.6f)) splash = true;
             if (!splash && l.t >= l.dur + 2) splash = true;
             if (splash) {
+                // the whip falls apart into real water that splashes down and pools
+                int home = homeFor(l.gx, l.gy);
+                for (int j = 0; j < WaterLine.N; j += 2) {
+                    w.fluid.drop(l.x[j], l.y[j], (l.x[j] - l.px[j]) * 0.35f + (rnd.nextFloat() - 0.5f) * 1.2f,
+                            (l.y[j] - l.py[j]) * 0.35f + (rnd.nextFloat() - 0.5f) * 1.2f, Fluid.WATER, home, l.team);
+                }
                 for (int j = 0; j < WaterLine.N; j++) {
                     for (int c = 0; c < (j < 4 ? 3 : 1); c++) {
                         World.Particle p = new World.Particle();
@@ -1492,13 +1585,27 @@ final class Bend {
         for (int i = iceBolts.size() - 1; i >= 0; i--) {
             IceBolt ib = iceBolts.get(i);
             World.src = ib.owner;
-            boolean hit = false;
+            boolean hit = false, stick = false;
             for (int step = 0; step < 2 && !hit; step++) {
                 ib.x += ib.vx * 0.5f; ib.y += ib.vy * 0.5f;
                 if (hitAt(ib.team, ib.x, ib.y, 3.5f, DMG_SHARD, ib.vx * 0.2f, ib.vy * 0.2f)) hit = true;
                 else if (blocks(ib.x, ib.y, ib.team, 0.5f)) hit = true;
+                else if (w.sand.solidFor(ib.x, ib.y, World.NO_TEAM)) { hit = true; stick = true; }
             }
-            if (!hit && (ib.x < 0 || ib.x > w.gw - 1 || ib.y < 0 || ib.y > w.gh - 1 || --ib.life <= 0)) hit = true;
+            if (!hit && (ib.x < 0 || ib.x > w.gw - 1 || ib.y < 0 || ib.y > w.gh - 1)) { hit = true; stick = true; }
+            if (!hit && --ib.life <= 0) hit = true;
+            if (stick) {
+                // it drives into the ground and stays there, melting
+                StuckIce si = new StuckIce();
+                float v = Math.max(0.01f, (float) Math.hypot(ib.vx, ib.vy));
+                si.ux = ib.vx / v; si.uy = ib.vy / v;
+                si.x = World.clampF(ib.x, 0, w.gw - 1); si.y = World.clampF(ib.y, 0, w.gh - 1);
+                si.home = nearestEdge(si.x, si.y);
+                si.max = si.life = 220 + rnd.nextInt(120);
+                stuckIce.add(si);
+                iceBolts.remove(i);
+                continue;
+            }
             if (hit) {
                 for (int k = 0; k < 4; k++) {
                     Glint g = new Glint();
@@ -1522,6 +1629,7 @@ final class Bend {
                 f.x += f.vx * 0.5f; f.y += f.vy * 0.5f;
                 if (hitAt(f.team, f.x, f.y, 3.5f, DMG_FIREBALL, f.vx * 0.3f, f.vy * 0.3f)) hit = true;
                 else if (blocks(f.x, f.y, f.team, 2)) hit = true;
+                else if (w.fluid.count() > 0 && w.fluid.wet(f.x, f.y)) hit = true;      // doused
             }
             // a tail of fire
             World.Puff p = new World.Puff();
@@ -1535,6 +1643,7 @@ final class Bend {
             w.puffs.add(p);
             if (!hit && (f.x < 0 || f.x > w.gw - 1 || f.y < 0 || f.y > w.gh - 1 || --f.life <= 0)) hit = true;
             if (hit) {
+                if (w.fluid.heat(f.x, f.y, 3)) w.fluid.steam(f.x, f.y, 4, nearestEdge(f.x, f.y));
                 w.sand.blast(World.clampF(f.x, 0, w.gw - 1), World.clampF(f.y, 0, w.gh - 1), 2, 1.5f);
                 for (int k = 0; k < 12; k++) {
                     World.Puff q = new World.Puff();
@@ -1553,6 +1662,346 @@ final class Bend {
         }
     }
 
+    // ============================================================ water and fire, falling-sand style
+    /** The screen edge nearest a point (for which way spilled water falls). */
+    int nearestEdge(float x, float y) {
+        float db = w.gh - 1 - y, dr = w.gw - 1 - x, dt = y, dl = x;
+        float m = Math.min(Math.min(db, dr), Math.min(dt, dl));
+        return m == db ? World.BOTTOM : m == dr ? World.RIGHT : m == dt ? World.TOP : World.LEFT;
+    }
+
+    /** The edge a gravity vector points at. */
+    static int homeFor(float gx, float gy) {
+        if (Math.abs(gx) > Math.abs(gy)) return gx > 0 ? World.RIGHT : World.LEFT;
+        return gy < 0 ? World.TOP : World.BOTTOM;
+    }
+
+    /** Everything foreign within r of (x, y): hurt it, pushed outward plus `lift` along (upX, upY). */
+    void splash(int team, float x, float y, float r, int dmg, float knock, float upX, float upY, float lift) {
+        for (Stick o : w.men) {
+            if (o.dead || o.team == team) continue;
+            float dx = o.waistX() - x, dy = o.waistY() - y, d = (float) Math.hypot(dx, dy);
+            if (d < r) w.hurtMan(o, dx / Math.max(1, d) * knock + upX * lift, dy / Math.max(1, d) * knock + upY * lift, dmg, false, true);
+        }
+        for (Slime sl : w.slimes) {
+            float dx = sl.cx() - x, dy = sl.cy() - y, d = (float) Math.hypot(dx, dy);
+            if (d < r) sl.hit(dmg, dx / Math.max(1, d), dy / Math.max(1, d));
+        }
+        for (World.Bat bt : w.bats) if (bt.hp > 0 && Math.hypot(bt.x - x, bt.y - y) < r) bt.damage(dmg);
+    }
+
+    /** Melting ice: n drops of water from random points of the wall's crystals. */
+    private void melt(Barrier b, int n, float spray) {
+        float h = b.height();
+        float upX = -World.D[b.edge][0], upY = -World.D[b.edge][1];
+        for (int k = 0; k < n; k++) {
+            Shard sh = b.shards[rnd.nextInt(b.shards.length)];
+            float along = rnd.nextFloat() * sh.len * (h / b.maxH);
+            float x = b.bx + sh.ox + sh.ux * along, y = b.by + sh.oy + sh.uy * along;
+            w.fluid.drop(x + upX, y + upY, (rnd.nextFloat() - 0.5f) * spray * 2 + upX * spray,
+                    (rnd.nextFloat() - 0.5f) * spray * 2 + upY * spray, Fluid.WATER, b.edge, b.team);
+        }
+    }
+
+    /** A water ball (or a fire bomb) lobbed in an arc at his target. */
+    private void throwLob(Stick s, boolean fire) {
+        StickBody b = s.body;
+        float hx = b.x[StickBody.HAND_R], hy = b.y[StickBody.HAND_R];
+        float speed = (fire ? 3.0f : 3.3f) * s.mProjSpeed, g = 0.07f;
+        float dx = World.D[s.edge][0], dy = World.D[s.edge][1];
+        if (!s.attached) { dx = 0; dy = 1; }
+        // lead the target and aim high for the drop, like the bow
+        float t = (float) Math.hypot(s.mTX - hx, s.mTY - hy) / speed;
+        float px = s.mTX + s.mVX * t - dx * 0.5f * g * t * t, py = s.mTY + s.mVY * t - dy * 0.5f * g * t * t;
+        float a = (float) Math.atan2(py - hy, px - hx);
+        Lob l = new Lob();
+        l.fire = fire;
+        l.x = hx + (float) Math.cos(a) * 2; l.y = hy + (float) Math.sin(a) * 2;
+        l.vx = (float) Math.cos(a) * speed; l.vy = (float) Math.sin(a) * speed;
+        l.gx = dx * g; l.gy = dy * g;
+        l.home = s.attached ? s.edge : World.BOTTOM;
+        l.team = s.team;
+        l.life = 120;
+        lobs.add(l);
+    }
+
+    private void tickLobs() {
+        for (int i = lobs.size() - 1; i >= 0; i--) {
+            Lob l = lobs.get(i);
+            World.src = l.owner;
+            l.t++;
+            l.vx += l.gx; l.vy += l.gy;
+            boolean hit = false;
+            for (int step = 0; step < 2 && !hit; step++) {
+                l.x += l.vx * 0.5f; l.y += l.vy * 0.5f;
+                if (touches(l.team, l.x, l.y, 4)) hit = true;
+                else if (blocks(l.x, l.y, l.team, l.fire ? 2 : 1)) hit = true;
+                else if (w.sand.solidFor(l.x, l.y, l.team)) hit = true;
+                else if (l.fire && w.fluid.count() > 0 && w.fluid.wet(l.x, l.y)) hit = true;
+            }
+            if (l.x < 0 || l.x > w.gw - 1 || l.y < 0 || l.y > w.gh - 1 || --l.life <= 0) hit = true;
+            if (l.fire) {
+                if (l.t % 2 == 0) {   // smoke and sparks trailing behind
+                    World.Puff p = new World.Puff();
+                    p.x = l.x; p.y = l.y;
+                    p.vx = -l.vx * 0.15f; p.vy = -l.vy * 0.15f;
+                    p.life = 9 + rnd.nextInt(5);
+                    p.size = 0.14f;
+                    p.orange = true;
+                    p.jet = true;
+                    w.puffs.add(p);
+                }
+            } else if (l.t % 3 == 0) {
+                World.Particle p = new World.Particle();
+                p.x = l.x; p.y = l.y;
+                p.vx = (rnd.nextFloat() - 0.5f) * 0.5f; p.vy = (rnd.nextFloat() - 0.5f) * 0.5f;
+                p.gx = l.gx * 2; p.gy = l.gy * 2;
+                p.color = W_LIGHT;
+                p.life = 10;
+                w.parts.add(p);
+            }
+            if (!hit) continue;
+            float x = World.clampF(l.x, 0, w.gw - 1), y = World.clampF(l.y, 0, w.gh - 1);
+            float upX = -World.D[l.home][0], upY = -World.D[l.home][1];
+            if (l.fire) {
+                // it bursts: a ball of flame, and burning embers raining down
+                splash(l.team, x, y, 9, DMG_BOMB, 2f, upX, upY, 0.8f);
+                if (w.fluid.heat(x, y, 4)) w.fluid.steam(x, y, 6, l.home);
+                w.sand.blast(x, y, 3, 2f);
+                for (int k = 0; k < 16; k++) {
+                    World.Puff q = new World.Puff();
+                    float a = rnd.nextFloat() * 6.28f, v = 0.6f + rnd.nextFloat() * 1.4f;
+                    q.x = x; q.y = y;
+                    q.vx = (float) Math.cos(a) * v; q.vy = (float) Math.sin(a) * v;
+                    q.life = 12 + rnd.nextInt(10);
+                    q.size = 0.2f + rnd.nextFloat() * 0.12f;
+                    q.orange = true;
+                    q.team = l.team;
+                    q.upX = upX; q.upY = upY;
+                    w.puffs.add(q);
+                }
+                for (int k = 0; k < 18; k++) {
+                    float a = rnd.nextFloat() * 6.28f, v = 0.5f + rnd.nextFloat() * 1.6f;
+                    w.fluid.drop(x, y, (float) Math.cos(a) * v + upX * 1.2f, (float) Math.sin(a) * v + upY * 1.2f,
+                            Fluid.FIRE, l.home, l.team);
+                }
+            } else {
+                // the ball breaks apart into water that splashes out and pools
+                splash(l.team, x, y, 8, DMG_BALL, 2.2f, upX, upY, 0.6f);
+                for (int k = 0; k < 34; k++) {
+                    float a = rnd.nextFloat() * 6.28f, v = 0.4f + rnd.nextFloat() * 1.8f;
+                    w.fluid.drop(x, y, (float) Math.cos(a) * v + upX * 0.8f + l.vx * 0.15f,
+                            (float) Math.sin(a) * v + upY * 0.8f + l.vy * 0.15f, Fluid.WATER, l.home, l.team);
+                }
+            }
+            lobs.remove(i);
+        }
+    }
+
+    /** Water erupts from the ground under his target and throws it up. */
+    private void geyser(Stick s) {
+        float[] f = feetOf(s.mRef);
+        int e = s.edge;
+        float upX = -World.D[e][0], upY = -World.D[e][1], tx = World.T[e][0], ty = World.T[e][1];
+        for (int k = 0; k < 42; k++) {
+            float side = (rnd.nextFloat() * 2 - 1);
+            float v = 2.2f + rnd.nextFloat() * 2.6f;
+            w.fluid.drop(f[0] + tx * side * 2 + upX, f[1] + ty * side * 2 + upY,
+                    upX * v + tx * side * 0.7f, upY * v + ty * side * 0.7f, Fluid.WATER, e, s.team);
+        }
+        splash(s.team, f[0] + upX * 6, f[1] + upY * 6, 9, DMG_GEYSER, 0.6f, upX, upY, 3.2f);
+    }
+
+    /** A tidal wave rolling along his surface toward the target. */
+    private void tide(Stick s) {
+        Tide td = new Tide();
+        float side = (s.mTX - s.waistX()) * World.T[s.edge][0] + (s.mTY - s.waistY()) * World.T[s.edge][1];
+        td.dir = side >= 0 ? 1 : -1;
+        td.edge = s.edge;
+        td.x = s.body.feetX() + World.T[s.edge][0] * td.dir * 6;
+        td.y = s.body.feetY() + World.T[s.edge][1] * td.dir * 6;
+        td.team = s.team;
+        td.life = 50;
+        tides.add(td);
+    }
+
+    private void tickTides() {
+        for (int i = tides.size() - 1; i >= 0; i--) {
+            Tide td = tides.get(i);
+            World.src = td.owner;
+            float tx = World.T[td.edge][0] * td.dir, ty = World.T[td.edge][1] * td.dir;
+            float upX = -World.D[td.edge][0], upY = -World.D[td.edge][1];
+            td.x += tx * 2.2f; td.y += ty * 2.2f;
+            td.t++;
+            boolean done = td.t >= td.life || td.x < w.minC || td.x > w.maxX || td.y < w.minC || td.y > w.maxY
+                    || blocks(td.x + upX * 2, td.y + upY * 2, td.team, 1);
+            // the crest: water thrown forward and up from the ground as it rolls
+            float grow = Math.min(1, td.t / 8f) * (done ? 0 : 1);
+            for (int k = 0; k < 3; k++) {
+                float h = rnd.nextFloat() * 3;
+                w.fluid.drop(td.x + upX * h, td.y + upY * h,
+                        tx * (1.2f + rnd.nextFloat()) + upX * (1.4f + rnd.nextFloat() * 1.6f) * grow,
+                        ty * (1.2f + rnd.nextFloat()) + upY * (1.4f + rnd.nextFloat() * 1.6f) * grow,
+                        Fluid.WATER, td.edge, td.team);
+            }
+            for (Stick o : w.men) {
+                if (o.dead || o.team == td.team || td.hit.contains(o)) continue;
+                float rx = o.body.feetX() - td.x, ry = o.body.feetY() - td.y;
+                float rel = rx * tx + ry * ty, hgt = rx * upX + ry * upY;
+                if (rel > -4 && rel < 5 && hgt > -2 && hgt < 12) {
+                    td.hit.add(o);
+                    o.attached = false;
+                    o.body.airborne = StickBody.AIRBORNE_GRACE;
+                    w.hurtMan(o, tx * 2.2f + upX * 1.6f, ty * 2.2f + upY * 1.6f, DMG_TIDE, false, true);
+                }
+            }
+            for (Slime sl : w.slimes) {
+                if (td.hit.contains(sl)) continue;
+                float rel = (sl.cx() - td.x) * tx + (sl.cy() - td.y) * ty;
+                if (Math.abs(rel) < 5 && Math.hypot(sl.cx() - td.x, sl.cy() - td.y) < 10) { td.hit.add(sl); sl.hit(DMG_TIDE, tx + upX, ty + upY); }
+            }
+            if (done) tides.remove(i);
+        }
+    }
+
+    /** A burst of fire out of him in every direction. */
+    private void fireNova(Stick s) {
+        float cx = s.waistX(), cy = s.waistY();
+        float upX = s.attached ? -World.D[s.edge][0] : 0, upY = s.attached ? -World.D[s.edge][1] : -1;
+        for (int k = 0; k < 30; k++) {
+            float a = k / 30f * 6.28f + rnd.nextFloat() * 0.2f, v = 1.6f + rnd.nextFloat() * 0.9f;
+            World.Puff p = new World.Puff();
+            p.x = cx; p.y = cy;
+            p.vx = (float) Math.cos(a) * v; p.vy = (float) Math.sin(a) * v;
+            p.life = 11 + rnd.nextInt(5);
+            p.size = 0.18f + rnd.nextFloat() * 0.1f;
+            p.upX = upX; p.upY = upY;
+            p.orange = true;
+            p.team = s.team;
+            p.ember = k % 7 == 0;
+            w.puffs.add(p);
+        }
+        hitAround(s, cx, cy, 20, DMG_RING, 3.2f);
+        if (w.fluid.heat(cx, cy, 10)) w.fluid.steam(cx, cy, 8, s.attached ? s.edge : World.BOTTOM);
+        w.sand.blast(cx, cy, 6, 1.5f);
+    }
+
+    /** A wall of fire rising out of the ground between him and his target. */
+    private void fireWall(Stick s) {
+        float side = (s.mTX - s.waistX()) * World.T[s.edge][0] + (s.mTY - s.waistY()) * World.T[s.edge][1];
+        float dist = Math.min(Math.abs(side) * 0.55f, 22);
+        float sg = side >= 0 ? 1 : -1;
+        FireWall fw = new FireWall();
+        fw.edge = s.edge;
+        fw.x = World.clampF(s.body.feetX() + World.T[s.edge][0] * sg * Math.max(8, dist), w.minC + 3, w.maxX - 3);
+        fw.y = World.clampF(s.body.feetY() + World.T[s.edge][1] * sg * Math.max(8, dist), w.minC + 3, w.maxY - 3);
+        fw.team = s.team;
+        fw.life = 150;
+        fireWalls.add(fw);
+        // embers burning along its foot
+        float tx = World.T[s.edge][0], ty = World.T[s.edge][1];
+        for (int k = -3; k <= 3; k++) {
+            w.fluid.drop(fw.x + tx * k, fw.y + ty * k, 0, 0, Fluid.FIRE, s.edge, s.team);
+        }
+    }
+
+    private void tickFireWalls() {
+        for (int i = fireWalls.size() - 1; i >= 0; i--) {
+            FireWall fw = fireWalls.get(i);
+            World.src = fw.owner;
+            fw.t++;
+            float upX = -World.D[fw.edge][0], upY = -World.D[fw.edge][1], tx = World.T[fw.edge][0], ty = World.T[fw.edge][1];
+            float grow = Math.min(1, fw.t / 10f) * Math.min(1, (fw.life - fw.t) / 25f);
+            float h = FireWall.H * grow;
+            // flames licking up the whole height
+            for (int k = 0; k < 3; k++) {
+                float along = rnd.nextFloat() * h, sideways = (rnd.nextFloat() - 0.5f) * 5;
+                World.Puff p = new World.Puff();
+                p.x = fw.x + upX * along + tx * sideways; p.y = fw.y + upY * along + ty * sideways;
+                p.vx = upX * (0.4f + rnd.nextFloat() * 0.5f) + (rnd.nextFloat() - 0.5f) * 0.3f;
+                p.vy = upY * (0.4f + rnd.nextFloat() * 0.5f) + (rnd.nextFloat() - 0.5f) * 0.3f;
+                p.life = 8 + rnd.nextInt(6);
+                p.size = 0.16f + rnd.nextFloat() * 0.12f;
+                p.upX = upX; p.upY = upY;
+                p.orange = true;
+                p.jet = true;                    // the wall itself does the burning, below
+                w.puffs.add(p);
+            }
+            // anything foreign inside it burns
+            for (Stick o : w.men) {
+                if (o.dead || o.team == fw.team || o.burnCd > 0) continue;
+                float rx = o.waistX() - fw.x, ry = o.waistY() - fw.y;
+                float u = rx * tx + ry * ty, v = rx * upX + ry * upY;
+                if (Math.abs(u) < 4.5f && v > -3 && v < h + 3) {
+                    o.burnCd = 14;
+                    w.hurtMan(o, tx * Math.signum(u == 0 ? 1 : u) * 1.4f + upX * 0.6f, ty * Math.signum(u == 0 ? 1 : u) * 1.4f + upY * 0.6f,
+                            2, false, true);
+                }
+            }
+            for (Slime sl : w.slimes) {
+                if (sl.burnCd > 0) continue;
+                float rx = sl.cx() - fw.x, ry = sl.cy() - fw.y;
+                if (Math.abs(rx * tx + ry * ty) < 5 && (rx * upX + ry * upY) < h + 3) { sl.hit(2, tx, ty); sl.burnCd = 14; }
+            }
+            for (World.Bat bt : w.bats) {
+                float rx = bt.x - fw.x, ry = bt.y - fw.y;
+                if (bt.burnCd <= 0 && Math.abs(rx * tx + ry * ty) < 5 && (rx * upX + ry * upY) < h + 3) { bt.damage(2); bt.burnCd = 14; }
+            }
+            // water that runs into it boils away
+            if (fw.t % 3 == 0 && w.fluid.count() > 0) {
+                for (int k = 0; k < (int) h; k += 3) {
+                    float px = fw.x + upX * k, py = fw.y + upY * k;
+                    if (w.fluid.heat(px, py, 3, false)) w.fluid.steam(px, py, 1, fw.edge);
+                }
+            }
+            if (fw.t >= fw.life) fireWalls.remove(i);
+        }
+    }
+
+    private void tickStuckIce() {
+        for (int i = stuckIce.size() - 1; i >= 0; i--) {
+            StuckIce si = stuckIce.get(i);
+            si.life--;
+            float len = StuckIce.LEN * si.life / (float) si.max;
+            // melting: drips run off it, and the last of it slumps into a little puddle
+            if (si.life < si.max - 40 && si.life % 14 == 0) {
+                w.fluid.drop(si.x - si.ux * len * 0.6f, si.y - si.uy * len * 0.6f, 0, 0, Fluid.WATER, si.home, World.NO_TEAM);
+            }
+            if (si.life <= 0) {
+                for (int k = 0; k < 3; k++) w.fluid.drop(si.x - si.ux * k, si.y - si.uy * k, 0, 0, Fluid.WATER, si.home, World.NO_TEAM);
+                stuckIce.remove(i);
+            }
+        }
+    }
+
+    private void drawLob(Lob l) {
+        int x = Math.round(l.x), y = Math.round(l.y);
+        if (l.fire) {
+            boolean flick = (l.t / 2) % 2 == 0;
+            w.puffSquare(x, y, 3, FIRE_OUT, false);
+            w.puffSquare(x, y, 2, flick ? FIRE_PAL[2] : FIRE_PAL[1], false);
+            w.puffSquare(x, y, 1, FIRE_PAL[3], false);
+            w.put(x - 1, y - 1, FIRE_PAL[4]);
+        } else {
+            w.puffSquare(x, y, 3, W_EDGE, false);
+            w.puffSquare(x, y, 2, W_MID, false);
+            w.puffSquare(x, y, 1, W_LIGHT, false);
+            float a = l.t * 0.4f;
+            w.put(Math.round(l.x + (float) Math.cos(a) * 2), Math.round(l.y + (float) Math.sin(a) * 2), W_FOAM);
+            w.put(x - 1, y - 1, W_FOAM);
+        }
+    }
+
+    private void drawStuckIce(StuckIce si) {
+        float len = Math.max(1, StuckIce.LEN * si.life / (float) si.max);
+        // the shard pokes out backwards from where it went in
+        float bx = si.x - si.ux * len, by = si.y - si.uy * len;
+        w.line(si.x, si.y, bx, by, ICE[3]);
+        float px = -si.uy, py = si.ux;
+        if (len > 3) w.line(si.x + px * 0.6f, si.y + py * 0.6f, si.x - si.ux * len * 0.6f, si.y - si.uy * len * 0.6f, ICE[2]);
+        w.put(Math.round(bx), Math.round(by), si.life % 40 < 3 ? ICE[5] : ICE[4]);
+    }
+
     // ============================================================ drawing
     void render() {
         // walls: one dark outline round them all, then the crystal and stone
@@ -1561,8 +2010,10 @@ final class Bend {
         for (WaterLine l : lines) drawLine(l);
         for (IceBolt ib : iceBolts) drawIceBolt(ib);
         for (Fireball f : fireballs) drawFireball(f);
+        for (Lob l : lobs) drawLob(l);
+        for (StuckIce si : stuckIce) drawStuckIce(si);
         drawTechProjectiles();
-        for (Stick s : w.men) if (!s.dead && s.move == W_WHIP && s.moveT < 26) drawOrb(s);
+        for (Stick s : w.men) if (!s.dead && ((s.move == W_WHIP && s.moveT < 26) || (s.move == W_BALL && s.moveT < 14))) drawOrb(s);
         for (Bolt b : bolts) drawBolt(b);
         for (Glint g : glints) {
             int x = Math.round(g.x), y = Math.round(g.y);
@@ -1831,6 +2282,37 @@ final class Bend {
         float sx, sy, tx, ty, curve, gx, gy;
         int t, dur, team;
         Object ref;
+    }
+
+    /** A lobbed water ball or fire bomb, falling in an arc. */
+    static final class Lob {
+        Stick owner = World.src;
+        float x, y, vx, vy, gx, gy;
+        int team, life, t, home;
+        boolean fire;
+    }
+
+    /** A tidal wave rolling along a surface. */
+    static final class Tide {
+        Stick owner = World.src;
+        float x, y;
+        int edge, dir, team, t, life;
+        final HashSet<Object> hit = new HashSet<>();
+    }
+
+    /** A wall of fire standing on a surface. */
+    static final class FireWall {
+        static final float H = 14;
+        Stick owner = World.src;
+        float x, y;
+        int edge, team, t, life;
+    }
+
+    /** An ice shard driven into the ground, melting. */
+    static final class StuckIce {
+        static final float LEN = 6;
+        float x, y, ux, uy;
+        int home, life, max;
     }
 
     static final class IceBolt {

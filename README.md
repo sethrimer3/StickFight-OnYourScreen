@@ -11,9 +11,9 @@ An Android "desktop pet" app (shown as **Stick Ranger** on the phone): soft-body
     - Melee: sword (StickBladeRPG swing), or a staff that heals teammates.
     - Ranged: bow, shuriken (from Breakout-BallsAndSquares), blue flames (TowerDefense wizard fire), or a machine gun with tracers.
 - **Classes that replace the weapons:**
-    - Waterbender: tai-chi water whips, ice shards, ice walls.
+    - Waterbender: tai-chi water whips, a lobbed water ball, a geyser that erupts under an enemy, a tidal wave rolling along the ground, ice shards that stick where they land and melt, and ice walls that melt into puddles. The water is real falling-sand water: it splashes, flows into puddles and soaks away.
     - Earthbender: everything is made of falling-sand grains (Powder Toy style). Boulders are gathered from loose grains, waves lift the ground as they pass, and stalagmites are packed grain by grain. Shots, blades, blasts and running feet knock grains loose.
-    - Firebender: fireball combos, spinning fire kicks, flame jets, rocket leaps, lightning.
+    - Firebender: fireball combos, spinning fire kicks, flame jets, rocket leaps, a fire nova, a lobbed fire bomb that rains burning embers onto the ground, a wall of fire, and lightning. Fire turns water into rising steam, and fireballs die in puddles.
     - Tech: plasma blaster and cannon, homing micro-missiles, sweeping laser, jetpack hover, energy shield, blink teleport, energy blade.
 - **Acrobatics:** ninja leaps with flips, mid-air attacks, dodge flips, combat rolls and afterimages.
 - **Behaviour:** personalities, gaits (stroll, walk, run, limp), head tracking, breathing, fighting stance, flinches, retreating to healers, kiting, celebrating. Idle life includes waving, stretching, sitting and sleeping.
@@ -53,7 +53,7 @@ desktop/build.sh package    # -> desktop/build/app/StickRanger/ (portable, with 
 
 ## Headless simulator
 
-`World`, `Stick`, `StickBody` and `Bend` use no Android classes, so the game runs on a desktop JVM:
+`World`, `Stick`, `StickBody`, `Bend`, `Sand` and `Fluid` use no Android classes, so the game runs on a desktop JVM:
 
 ```
 tools/sim/run.sh 20 tafW 0123    # 20 s; classes tech/water/fire/weapons; teams 0,1,2,3 -> tools/sim/out/*.png
@@ -69,6 +69,7 @@ tools/sim/run.sh smoke           # the CI checks: battles, live resizing down to
 | `src/.../World.java` | Everything else in the scene: AI, weapons, enemies, projectiles, particles, death and respawn, and the pixel renderer. |
 | `src/.../Bend.java` | The four classes (water, earth, fire, tech). |
 | `src/.../Sand.java` | Falling-sand grid and free grains used by earthbending. |
+| `src/.../Fluid.java` | Falling-sand water, steam and burning embers, on a grid of their own over the sand. |
 | `src/.../StickService.java` | The overlay: a full-screen pass-through pixel layer, one touch target per stickman, and the accelerometer. |
 | `src/.../MainActivity.java` | The settings screen. |
 | `desktop/src/.../Desktop.java` | The Windows overlay: see-through window, click-through outside the stickmen, tray icon, settings file. |
