@@ -45,6 +45,38 @@ final class StickBody {
     boolean limp = false;
     int lastKnee = KNEE_L;
 
+    // Stuns (set by World). A pinned joint is frozen in place: nothing moves it but
+    // the user's finger. A slack joint has been zapped: no muscle, so no stance,
+    // pose or hand forces; it just falls and flops on its bones.
+    final boolean[] pinned = new boolean[N], slack = new boolean[N];
+    final float[] pinX = new float[N], pinY = new float[N];
+    boolean anyPinned, anySlack;
+
+    void pin(int i) {
+        if (pinned[i]) return;
+        pinned[i] = true;
+        pinX[i] = x[i];
+        pinY[i] = y[i];
+        anyPinned = true;
+    }
+
+    void unpinAll() {
+        for (int i = 0; i < N; i++) pinned[i] = false;
+        anyPinned = false;
+    }
+
+    /** Frozen joints back where they were frozen, with no speed. */
+    void applyPins() {
+        if (!anyPinned) return;
+        for (int i = 0; i < N; i++) {
+            if (!pinned[i] || i == dragJoint) continue;
+            x[i] = px[i] = pinX[i];
+            y[i] = py[i] = pinY[i];
+        }
+    }
+
+    private boolean held(int i) { return pinned[i] && i != dragJoint; }
+
     void reset(float fx, float fy, float dx, float dy) {
         float rx = dy, ry = -dx;   // "right" for this down vector
         for (int i = 0; i < N; i++) {
@@ -84,8 +116,11 @@ final class StickBody {
         dx /= d;
         dy /= d;
         float delta = len - d;
-        if (i == dragJoint) wa = 0;
-        if (j == dragJoint) wb = 0;
+        if (i == dragJoint || held(i)) wa = 0;
+        if (j == dragJoint || held(j)) wb = 0;
+        if (wa == 0 && wb == 0) return;
+        if (wa == 0) wb = Math.min(1, wb * 2);          // the free end takes the whole correction
+        else if (wb == 0) wa = Math.min(1, wa * 2);
         x[i] += dx * delta * wa;
         y[i] += dy * delta * wa;
         x[j] -= dx * delta * wb;
@@ -118,6 +153,8 @@ final class StickBody {
               float minX, float minY, float maxX, float maxY) {
         airborne++;
         for (int i = 0; i < N; i++) {
+            if (held(i)) continue;
+            if (slack[i]) { integrate(i, gx != 0 || gy != 0 ? gx : dx * 0.1f, gx != 0 || gy != 0 ? gy : dy * 0.1f); continue; }
             if (upright) {
                 float k = i == HEAD ? -0.2f : i == WAIST ? -0.1f : i >= FOOT_L ? 0.3f : 0f;
                 integrate(i, dx * k, dy * k);
@@ -135,12 +172,12 @@ final class StickBody {
             walk(dx, dy, fwdX, fwdY, stepEvery, kick);
         }
 
-        if (handBias > 0 && dragJoint < 0) biasHand(HAND_R, handTX, handTY, handBias, handDamp);
-        if (handLBias > 0 && dragJoint < 0) biasHand(HAND_L, handLTX, handLTY, handLBias, handLDamp);
+        if (handBias > 0 && dragJoint < 0 && !pinned[HAND_R] && !slack[HAND_R]) biasHand(HAND_R, handTX, handTY, handBias, handDamp);
+        if (handLBias > 0 && dragJoint < 0 && !pinned[HAND_L] && !slack[HAND_L]) biasHand(HAND_L, handLTX, handLTY, handLBias, handLDamp);
         if (dragJoint < 0) {
             for (int i = 0; i < N; i++) {
                 float k = poseK[i];
-                if (k <= 0) continue;
+                if (k <= 0 || pinned[i] || slack[i]) continue;
                 // move the joint and its previous position together: it shifts without gaining speed
                 float sx = (poseX[i] - x[i]) * k, sy = (poseY[i] - y[i]) * k;
                 x[i] += sx; y[i] += sy; px[i] += sx; py[i] += sy;
@@ -148,10 +185,14 @@ final class StickBody {
         }
 
         applyConstraints();
+        applyPins();
 
         contactAny = 0;
         contacts[0] = contacts[1] = contacts[2] = contacts[3] = 0;
-        for (int i = 0; i < N; i++) collide(i, minX, minY, maxX, maxY);
+        for (int i = 0; i < N; i++) {
+            if (held(i)) { contactAny++; continue; }     // stuck fast counts as holding on
+            collide(i, minX, minY, maxX, maxY);
+        }
         if (contactAny > 0) airborne = 0;
     }
 
@@ -159,6 +200,7 @@ final class StickBody {
     private void walk(float dx, float dy, float fx, float fy, int stepEvery, float kick) {
         if (stepCooldown > 0) { stepCooldown--; return; }
         stepCooldown = stepEvery;
+        for (int j = KNEE_L; j <= FOOT_R; j++) if (pinned[j] || slack[j]) return;   // no walking on stunned legs
         float aL = x[FOOT_L] * fx + y[FOOT_L] * fy;
         float aR = x[FOOT_R] * fx + y[FOOT_R] * fy;
         int knee = aL < aR ? KNEE_L : KNEE_R;
@@ -199,7 +241,7 @@ final class StickBody {
 
     /** Push every point (velocity change in px/tick). */
     void impulse(float vx, float vy) {
-        for (int i = 0; i < N; i++) { px[i] -= vx; py[i] -= vy; }
+        for (int i = 0; i < N; i++) { if (!held(i)) { px[i] -= vx; py[i] -= vy; } }
     }
 
     void clampSpeed(float max) {

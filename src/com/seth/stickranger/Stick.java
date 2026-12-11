@@ -58,6 +58,27 @@ final class Stick {
     final int[] ghAge = {99, 99, 99};
     int ghHead = 0;
 
+    // stuns: frozen joints (pinned in StickBody, held by an ice/rock spike or column)
+    // and zapped joints (slack, counting down)
+    final Object[] holder = new Object[StickBody.N];
+    final int[] zapT = new int[StickBody.N];
+
+    boolean stunned(int j) { return body.pinned[j] || body.slack[j]; }
+    boolean armROut() { return stunned(StickBody.HAND_R) || stunned(StickBody.ELBOW_R); }
+    boolean armLOut() { return stunned(StickBody.HAND_L) || stunned(StickBody.ELBOW_L); }
+    boolean legsOut() {
+        for (int j = StickBody.KNEE_L; j <= StickBody.FOOT_R; j++) if (stunned(j)) return true;
+        return false;
+    }
+    boolean torsoOut() { return stunned(StickBody.NECK) || stunned(StickBody.WAIST); }
+    boolean anyStun() { return body.anyPinned || body.anySlack; }
+
+    void clearStuns() {
+        body.unpinAll();
+        for (int j = 0; j < StickBody.N; j++) { holder[j] = null; zapT[j] = 0; body.slack[j] = false; }
+        body.anySlack = false;
+    }
+
     // levels (World.levelsOn): kills make his weapons better. Multipliers start at 1.
     int level = 1, monsterKills = 0, levelFlash = 0;
     float mMeleeDmg = 1, mMeleeRate = 1, mLen = 1, mHeal = 1, mHealRate = 1;
@@ -85,7 +106,8 @@ final class Stick {
     Object mRef;                        // what the current move is aimed at
 
     // tech
-    int cdE, cdF, cdShield;
+    int cdE, cdF, cdG, cdShield;     // cdG: the rare stunning moves
+    int zapsLeft;                    // bolts left in a lightning flurry
     int hoverT = 0, hoverEdge = 0;      // jetpack hover
     float hoverTX;                      // where along the surface he hovers toward
     int shieldT = 0;                    // energy shield

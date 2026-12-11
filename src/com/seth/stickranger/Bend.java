@@ -37,7 +37,8 @@ final class Bend {
     static final int W_WHIP = 1, W_SHARDS = 2, WALL = 3, E_ROCK = 4, E_WAVE = 5, E_SPIKE = 6,
             F_COMBO = 7, F_JET = 8, F_KICK = 9, F_BOLT = 10,
             T_BLASTER = 11, T_CANNON = 12, T_MISSILES = 13, T_LASER = 14,
-            W_BALL = 15, W_GEYSER = 16, W_WAVE = 17, F_RING = 18, F_BOMB = 19, F_WALL = 20;
+            W_BALL = 15, W_GEYSER = 16, W_WAVE = 17, F_RING = 18, F_BOMB = 19, F_WALL = 20,
+            W_ICESPIKE = 21, W_FREEZE = 22, E_PIERCE = 23, F_ZAP = 24;      // rare stunning moves
 
     // tech palette: cyan energy, gunmetal hardware
     static final int[] PLASMA = {0xFF0A1A3A, 0xFF1E5FD0, 0xFF2FA8FF, 0xFF8FF8FF, 0xFFFFFFFF};
@@ -65,7 +66,8 @@ final class Bend {
     // damage (to stickmen it's scaled by World.pvpMult)
     static final int DMG_WHIP = 4, DMG_SHARD = 2, DMG_ROCK = 6, DMG_WAVE = 3, DMG_SPIKE = 5,
             DMG_FIREBALL = 3, DMG_KICK = 4, DMG_BOLT = 8,
-            DMG_BALL = 3, DMG_GEYSER = 4, DMG_TIDE = 3, DMG_RING = 4, DMG_BOMB = 3;
+            DMG_BALL = 3, DMG_GEYSER = 4, DMG_TIDE = 3, DMG_RING = 4, DMG_BOMB = 3,
+            DMG_PIERCE = 3, DMG_ZAP = 1;
 
     final World w;
     final Random rnd;
@@ -167,8 +169,16 @@ final class Bend {
             float[] f = feetOf(ref);
             along = Math.abs(w.perimDiff(w.perim(s.edge, s.body.feetX(), s.body.feetY()), w.perim(te, f[0], f[1])));
         }
+        // every move needs both hands, except the fire kick (legs): stunned limbs rule moves out
+        if (s.armROut() || s.armLOut()) {
+            if (s.cls == FIRE && !s.legsOut() && d < 20 && s.cdC <= 0) { start(s, F_KICK, 18, ref); s.cdC = 75; return true; }
+            return false;
+        }
+        boolean man = ref instanceof Stick;
         switch (s.cls) {
             case WATER:
+                if (man && along < 90 && s.cdF <= 0 && rnd.nextFloat() < 0.35f) { start(s, W_ICESPIKE, 18, ref); s.cdF = 480; return true; }
+                if (man && along < 90 && s.cdG <= 0 && rnd.nextFloat() < 0.3f) { start(s, W_FREEZE, 30, ref); s.cdG = 560; return true; }
                 if (along < 80 && s.cdC <= 0 && !(ref instanceof World.Bat) && rnd.nextFloat() < 0.5f) {
                     start(s, W_GEYSER, 20, ref); s.cdC = 230; return true;
                 }
@@ -178,11 +188,13 @@ final class Bend {
                 if (d < 170 && s.cdB <= 0) { start(s, W_SHARDS, 22, ref); s.cdB = 130; return true; }
                 return false;
             case EARTH:
+                if (man && along < 80 && s.cdD <= 0 && rnd.nextFloat() < 0.4f) { start(s, E_PIERCE, 16, ref); s.cdD = 460; return true; }
                 if (along < 70 && s.cdC <= 0 && !(ref instanceof World.Bat)) { start(s, E_SPIKE, 14, ref); s.cdC = 160; return true; }
                 if (along < 120 && s.cdB <= 0) { start(s, E_WAVE, 16, ref); s.cdB = 120; return true; }
                 if (d < 190 && s.cdA <= 0) { start(s, E_ROCK, 34, ref); s.cdA = 80; return true; }
                 return false;
             case FIRE:
+                if (man && d < 150 && s.cdG <= 0 && rnd.nextFloat() < 0.35f) { start(s, F_ZAP, 32, ref); s.cdG = 480; return true; }
                 if (s.cdD <= 0 && d < 240) {
                     if (rnd.nextFloat() < 0.35f) { start(s, F_BOLT, 62, ref); s.cdD = 650; return true; }
                     s.cdD = 150;
@@ -232,6 +244,7 @@ final class Bend {
     /** Water and earth benders block shots with a wall. Returns true if he raised one. */
     boolean tryWall(Stick s, float projX, float projY, float alongSurface) {
         if ((s.cls != WATER && s.cls != EARTH) || s.cdWall > 0 || s.move >= 0 || alongSurface < 0.3f) return false;
+        if (s.armROut() || s.armLOut()) return false;
         float side = (projX - s.waistX()) * World.T[s.edge][0] + (projY - s.waistY()) * World.T[s.edge][1];
         float sgn = side >= 0 ? 1 : -1;
         float fx = s.body.feetX() + World.T[s.edge][0] * sgn * 7, fy = s.body.feetY() + World.T[s.edge][1] * sgn * 7;
@@ -255,6 +268,7 @@ final class Bend {
         if (s.cdWall > 0) s.cdWall--;
         if (s.cdE > 0) s.cdE--;
         if (s.cdF > 0) s.cdF--;
+        if (s.cdG > 0) s.cdG--;
         if (s.cdShield > 0) s.cdShield--;
         if (s.shieldT > 0 && --s.shieldT == 0) shieldBurst(s);
         if (s.rippleT > 0) s.rippleT--;
@@ -267,6 +281,7 @@ final class Bend {
             return;
         }
         if (!active) { cancel(s); return; }
+        if (s.move == F_KICK ? s.legsOut() : (s.armROut() || s.armLOut())) { cancel(s); return; }   // can't finish it
         if (s.mRef != null && alive(s.mRef)) {
             float[] t = targetOf(s.mRef);
             s.mTX = t[0]; s.mTY = t[1]; s.mVX = t[2]; s.mVY = t[3];
@@ -457,6 +472,61 @@ final class Bend {
                 else setHands(b, nx + fx * 6 + upX * 6, ny + fy * 6 + upY * 6, nx + fx * 3 + upX * 7, ny + fy * 3 + upY * 7, 0.4f);
                 if (t == 6) fireWall(s);
                 break;
+            case W_ICESPIKE:
+            case E_PIERCE:
+                // hands up... and slammed down: spikes burst out of the ground under him
+                if (t < 6) setHands(b, nx + upX * 7 + fx * 2, ny + upY * 7 + fy * 2, nx + upX * 7 - fx, ny + upY * 7 - fy, 0.3f);
+                else setHands(b, nx + dx * 6 + fx * 3, ny + dy * 6 + fy * 3, nx + dx * 6 - fx, ny + dy * 6 - fy, 0.45f);
+                if (t == 8) {
+                    float[] f = feetOf(s.mRef);
+                    boolean ice = s.move == W_ICESPIKE;
+                    float tx = World.T[s.edge][0], ty = World.T[s.edge][1];
+                    int n = 2 + rnd.nextInt(2);
+                    for (int k = 0; k < n; k++) {
+                        float off = (k - (n - 1) / 2f) * 5 + (rnd.nextFloat() - 0.5f) * 2;
+                        raiseSpike(s, f[0] + tx * off, f[1] + ty * off, ice);
+                    }
+                    if (!ice) w.dust(s, 5);
+                }
+                break;
+            case W_FREEZE: {
+                // draw the water up out of the ground round him... then clench: it freezes solid
+                float[] f = feetOf(s.mRef);
+                if (t < 14) {
+                    float th = t * 0.45f;
+                    float cx = nx + fx * 3, cy = ny + fy * 3, r = 4.5f;
+                    float c = (float) Math.cos(th), sn = (float) Math.sin(th);
+                    setHands(b, cx + (fx * c + upX * sn) * r, cy + (fy * c + upY * sn) * r,
+                            cx - (fx * c + upX * sn) * r, cy - (fy * c + upY * sn) * r, 0.25f);
+                    float tx = World.T[s.edge][0], ty = World.T[s.edge][1];
+                    for (int k = 0; k < 3; k++) {
+                        float side = (rnd.nextFloat() * 2 - 1) * 6, v = 1.5f + rnd.nextFloat() * 1.5f;
+                        w.fluid.drop(f[0] + tx * side + upX, f[1] + ty * side + upY, upX * v, upY * v, Fluid.WATER, s.edge, s.team);
+                    }
+                } else {
+                    setHands(b, nx + fx * 6 + upX * 2, ny + fy * 6 + upY * 2, nx + fx * 4 + upX * 2, ny + fy * 4 + upY * 2, 0.45f);
+                    if (t == 14) freezeColumn(s, f[0], f[1]);
+                }
+                break;
+            }
+            case F_ZAP: {
+                if (t < 12) {
+                    float th = t * 0.6f;
+                    float cx = nx + fx * 2, cy = ny + fy * 2, r = 5;
+                    float c = (float) Math.cos(th), sn = (float) Math.sin(th);
+                    setHands(b, cx + (fx * c + upX * sn) * r, cy + (fy * c + upY * sn) * r,
+                            cx - (fx * c + upX * sn) * r, cy - (fy * c + upY * sn) * r, 0.3f);
+                    if (t % 2 == 0) chargeSpark(s);
+                    if (t == 0) s.zapsLeft = 1 + rnd.nextInt(3);
+                } else {
+                    // jabs of lightning, each off on its own wild path
+                    boolean jab = (t - 12) % 6 == 0 && s.zapsLeft > 0;
+                    float ext = jab ? 9 : 7;
+                    setHands(b, nx + ax * ext, ny + ay * ext, nx - ax * 2 + dx * 2, ny - ay * 2 + dy * 2, 0.5f);
+                    if (jab) { s.zapsLeft--; zapBolt(s); }
+                }
+                break;
+            }
             case T_BLASTER: {
                 float lead = leadAngle(s, nx, ny, 6f);
                 float lx = (float) Math.cos(lead), ly = (float) Math.sin(lead);
@@ -1422,8 +1492,24 @@ final class Bend {
             if (b.t >= b.life || b.hp <= 0) {
                 if (b.ice) melt(b, b.hp <= 0 ? 6 : 16, b.hp <= 0 ? 1.4f : 0.4f);  // into a puddle (or a splash)
                 shatter(b);
+                b.dead = true;
+                w.releaseHolder(b);                                      // lets go of any limbs it held
                 barriers.remove(i);
                 continue;
+            }
+            // a piercing spike freezes whatever limbs it runs through as it shoots up;
+            // a freezing column catches anything inside it while it stands
+            if ((b.pierce && b.t <= b.growT + 1) || b.freezeAll) {
+                for (Stick o : w.men) {
+                    if (o.dead || o.team == b.team) continue;
+                    boolean caught = false;
+                    for (int j = 0; j < StickBody.N; j++) {
+                        if (o.body.pinned[j] || !b.contains(o.body.x[j], o.body.y[j])) continue;
+                        w.freezeJoint(o, j, b);
+                        caught = true;
+                    }
+                    if (caught && b.hit.add(o)) w.hurtMan(o, 0, 0, b.freezeAll ? 1 : DMG_PIERCE, false, true);
+                }
             }
             // a rising attack spike throws slimes standing over it
             if (b.attack && b.t <= b.growT) {
@@ -1453,7 +1539,7 @@ final class Bend {
             boolean rising = b.t <= b.growT;
             boolean launched = false;
             for (int i = 0; i < StickBody.N; i++) {
-                if (i == m.dragJoint) continue;
+                if (i == m.dragJoint || m.pinned[i]) continue;
                 float rx = m.x[i] - b.bx, ry = m.y[i] - b.by;
                 float u = rx * tx + ry * ty, v = rx * upX + ry * upY;
                 if (v < -0.5f || v > h + 0.5f) continue;
@@ -1492,6 +1578,20 @@ final class Bend {
     private void shatter(Barrier b) {
         float upX = -World.D[b.edge][0], upY = -World.D[b.edge][1];
         float h = b.height();
+        if (b.pierce && !b.ice) {
+            // stone spikes crumble back into falling sand
+            for (int k = 0; k < 14 && w.sand.free.size() < Sand.MAX_FREE; k++) {
+                Shard sh = b.shards[rnd.nextInt(b.shards.length)];
+                float along = rnd.nextFloat() * sh.len * Math.max(0.3f, h / b.maxH);
+                Sand.Grain g = new Sand.Grain();
+                g.x = b.bx + sh.ox + sh.ux * along; g.y = b.by + sh.oy + sh.uy * along;
+                g.vx = (rnd.nextFloat() - 0.5f) * 0.8f; g.vy = (rnd.nextFloat() - 0.5f) * 0.8f;
+                g.home = (byte) b.edge;
+                g.tone = (byte) (rnd.nextInt(3) | Sand.ROCKY);
+                g.sink = true;
+                w.sand.free.add(g);
+            }
+        }
         for (Shard sh : b.shards) {
             float sc = h / b.maxH;
             for (int k = 0; k < (b.ice ? 3 : 4); k++) {
@@ -2010,6 +2110,198 @@ final class Bend {
         w.put(Math.round(bx), Math.round(by), si.life % 40 < 3 ? ICE[5] : ICE[4]);
     }
 
+    // ============================================================ stunning moves
+    /** Has the ice or stone holding a frozen limb melted or broken? */
+    boolean holderGone(Object h) {
+        if (h instanceof Barrier) return ((Barrier) h).dead;
+        return true;
+    }
+
+    boolean holderIce(Object h) { return !(h instanceof Barrier) || ((Barrier) h).ice; }
+
+    /** A frozen limb wrenched free: chips of ice or stone. */
+    void stunBurst(float x, float y, Object h) {
+        for (int k = 0; k < 3; k++) {
+            if (holderIce(h)) {
+                Glint g = new Glint();
+                float a = rnd.nextFloat() * 6.28f, v = 0.4f + rnd.nextFloat();
+                g.x = x; g.y = y; g.vx = (float) Math.cos(a) * v; g.vy = (float) Math.sin(a) * v;
+                g.life = 10 + rnd.nextInt(10);
+                glints.add(g);
+            } else {
+                World.Particle p = new World.Particle();
+                p.x = x; p.y = y; p.vx = (rnd.nextFloat() - 0.5f) * 1.5f; p.vy = (rnd.nextFloat() - 0.5f) * 1.5f;
+                p.color = ROCK[3 + rnd.nextInt(2)];
+                p.life = 15;
+                w.parts.add(p);
+            }
+        }
+    }
+
+    /** A slim spike of ice or stone shooting up out of his surface at the point nearest (px, py); it holds what it pierces. */
+    void raiseSpike(Stick s, float px, float py, boolean ice) {
+        Barrier b = new Barrier();
+        b.ice = ice;
+        b.pierce = true;
+        b.team = s.team;
+        b.edge = s.edge;
+        float m = 3;
+        switch (b.edge) {
+            case World.BOTTOM: b.bx = World.clampF(px, w.minC + m, w.maxX - m); b.by = w.maxY + 1; break;
+            case World.TOP: b.bx = World.clampF(px, w.minC + m, w.maxX - m); b.by = w.minC - 1; break;
+            case World.RIGHT: b.bx = w.maxX + 1; b.by = World.clampF(py, w.minC + m, w.maxY - m); break;
+            default: b.bx = w.minC - 1; b.by = World.clampF(py, w.minC + m, w.maxY - m);
+        }
+        b.maxH = 11 + rnd.nextFloat() * 3;
+        b.halfW = 2.2f;
+        b.growT = 4;
+        b.life = (ice ? 170 : 210) + rnd.nextInt(70);
+        b.hp = ice ? 4 : 7;
+        float upX = -World.D[b.edge][0], upY = -World.D[b.edge][1];
+        float tx = World.T[b.edge][0], ty = World.T[b.edge][1];
+        float lean = (rnd.nextFloat() - 0.5f) * 0.3f;
+        float[][] spec = ice
+                ? new float[][]{{lean, 0, b.maxH, 1.8f}, {lean - 0.5f, -1.2f, b.maxH * 0.45f, 1.3f}, {lean + 0.5f, 1.2f, b.maxH * 0.4f, 1.3f}}
+                : new float[][]{{lean, 0, b.maxH, 1.5f}, {lean + (rnd.nextBoolean() ? 0.45f : -0.45f), 0.8f, b.maxH * 0.35f, 0.9f}};
+        b.shards = shardsFrom(spec, upX, upY, tx, ty, 0.05f);
+        barriers.add(b);
+    }
+
+    /** A column of water bursting up round the target and freezing solid: it holds everything inside. */
+    private void freezeColumn(Stick s, float px, float py) {
+        Barrier b = new Barrier();
+        b.ice = true;
+        b.freezeAll = true;
+        b.rect = true;
+        b.team = s.team;
+        b.edge = s.edge;
+        switch (b.edge) {
+            case World.BOTTOM: b.bx = World.clampF(px, w.minC + 7, w.maxX - 7); b.by = w.maxY + 1; break;
+            case World.TOP: b.bx = World.clampF(px, w.minC + 7, w.maxX - 7); b.by = w.minC - 1; break;
+            case World.RIGHT: b.bx = w.maxX + 1; b.by = World.clampF(py, w.minC + 7, w.maxY - 7); break;
+            default: b.bx = w.minC - 1; b.by = World.clampF(py, w.minC + 7, w.maxY - 7);
+        }
+        b.maxH = 15;
+        b.halfW = 6;
+        b.growT = 6;
+        b.life = 170 + rnd.nextInt(40);
+        b.hp = 8;
+        float upX = -World.D[b.edge][0], upY = -World.D[b.edge][1];
+        float tx = World.T[b.edge][0], ty = World.T[b.edge][1];
+        // a block of upright crystals side by side
+        float[][] spec = {{0, -4.8f, 14, 2.4f}, {0, -2.4f, 15.5f, 2.6f}, {0, 0, 15, 2.6f}, {0, 2.4f, 15.5f, 2.6f}, {0, 4.8f, 13.5f, 2.4f}};
+        b.shards = shardsFrom(spec, upX, upY, tx, ty, 0.03f);
+        barriers.add(b);
+        for (int k = 0; k < 6; k++) {                    // the last of the water spraying off as it sets
+            Glint g = new Glint();
+            g.x = b.bx + upX * (4 + rnd.nextFloat() * 10) + tx * (rnd.nextFloat() - 0.5f) * 12;
+            g.y = b.by + upY * (4 + rnd.nextFloat() * 10) + ty * (rnd.nextFloat() - 0.5f) * 12;
+            g.vx = (rnd.nextFloat() - 0.5f) * 0.6f; g.vy = (rnd.nextFloat() - 0.5f) * 0.6f;
+            g.life = 14 + rnd.nextInt(10);
+            glints.add(g);
+        }
+    }
+
+    /**
+     * One wild bolt of lightning: roughly at his target, but it wanders (it can
+     * miss, or jump to someone else close by). Limbs it strikes go slack.
+     */
+    private void zapBolt(Stick s) {
+        float hx = s.body.x[StickBody.HAND_R], hy = s.body.y[StickBody.HAND_R];
+        float tx = s.mTX + (rnd.nextFloat() - 0.5f) * 16, ty = s.mTY + (rnd.nextFloat() - 0.5f) * 16;
+        if (rnd.nextFloat() < 0.25f) {                    // unpredictable: sometimes it finds another target
+            Stick other = null;
+            for (Stick o : w.men) {
+                if (o.dead || o.team == s.team || o == s.mRef) continue;
+                if (Math.hypot(o.waistX() - s.mTX, o.waistY() - s.mTY) < 60 && (other == null || rnd.nextBoolean())) other = o;
+            }
+            if (other != null) { tx = other.waistX(); ty = other.waistY(); }
+        }
+        // stopped by a wall?
+        int steps = (int) Math.max(1, Math.hypot(tx - hx, ty - hy));
+        Barrier wall = null;
+        for (int i = 1; i <= steps && wall == null; i++) {
+            float k = i / (float) steps;
+            wall = blockerAt(hx + (tx - hx) * k, hy + (ty - hy) * k, s.team);
+            if (wall != null) { tx = hx + (tx - hx) * k; ty = hy + (ty - hy) * k; }
+        }
+        float[][] path = boltPath(hx, hy, tx, ty, 7);
+        if (wall != null) wall.hp -= 3;
+        // strike: every foreign limb near the end, or touching the channel near the end
+        HashSet<Stick> struck = new HashSet<>();
+        for (Stick o : w.men) {
+            if (o.dead || o.team == s.team) continue;
+            for (int j = 0; j < StickBody.N; j++) {
+                float jx = o.body.x[j], jy = o.body.y[j];
+                boolean hit = Math.hypot(jx - tx, jy - ty) < 5;
+                for (int p = path[0].length / 2; p < path[0].length && !hit; p++) hit = Math.hypot(jx - path[0][p], jy - path[1][p]) < 2.5f;
+                if (!hit) continue;
+                w.zapJoint(o, j);
+                struck.add(o);
+            }
+        }
+        for (Stick o : struck) w.hurtMan(o, (tx - hx) * 0.02f, (ty - hy) * 0.02f, DMG_ZAP, false, true);
+        // and from one he struck, it may leap on to another
+        for (Stick o : struck) {
+            if (rnd.nextFloat() > 0.3f) continue;
+            for (Stick o2 : w.men) {
+                if (o2.dead || o2.team == s.team || struck.contains(o2)) continue;
+                if (Math.hypot(o2.waistX() - o.waistX(), o2.waistY() - o.waistY()) > 32) continue;
+                boltPath(o.waistX(), o.waistY(), o2.waistX(), o2.waistY(), 5);
+                w.zapJoint(o2, rnd.nextInt(StickBody.N));
+                w.zapJoint(o2, rnd.nextInt(StickBody.N));
+                w.hurtMan(o2, 0, 0, DMG_ZAP, false, true);
+                break;
+            }
+            break;
+        }
+        if (struck.isEmpty()) {
+            for (Slime sl : w.slimes) if (Math.hypot(sl.cx() - tx, sl.cy() - ty) < 6) { sl.hit(2, 0, 0); break; }
+            for (World.Bat bt : w.bats) if (bt.hp > 0 && Math.hypot(bt.x - tx, bt.y - ty) < 6) { bt.damage(2); break; }
+            w.sand.blast(tx, ty, 1.5f, 1.5f);
+        }
+        for (int k = 0; k < 6; k++) {
+            World.Particle p = new World.Particle();
+            p.x = tx; p.y = ty;
+            p.vx = (rnd.nextFloat() - 0.5f) * 2.5f; p.vy = (rnd.nextFloat() - 0.5f) * 2.5f;
+            p.color = k % 2 == 0 ? TIP_CORE : BOLT_CORE;
+            p.life = 6 + rnd.nextInt(6);
+            w.parts.add(p);
+        }
+    }
+
+    /** A jagged lightning channel from a to b (drawn as a short-lived Bolt); returns its points. */
+    private float[][] boltPath(float ax, float ay, float bx, float by, float jag) {
+        float len = (float) Math.hypot(bx - ax, by - ay);
+        int n = Math.max(3, (int) (len / 6));
+        Bolt bolt = new Bolt();
+        bolt.xs = new float[n + 1];
+        bolt.ys = new float[n + 1];
+        float px = -(by - ay) / Math.max(1, len), py = (bx - ax) / Math.max(1, len);
+        for (int i = 0; i <= n; i++) {
+            float k = i / (float) n;
+            float j = (i == 0 || i == n) ? 0 : (rnd.nextFloat() - 0.5f) * jag * 2 * (float) Math.sin(k * Math.PI);
+            bolt.xs[i] = ax + (bx - ax) * k + px * j;
+            bolt.ys[i] = ay + (by - ay) * k + py * j;
+        }
+        bolt.life = 9;
+        bolt.seed = rnd.nextInt();
+        bolt.strike = true;
+        if (rnd.nextBoolean()) {                          // a stray fork
+            int at = 1 + rnd.nextInt(Math.max(1, n - 1));
+            float a = (float) Math.atan2(by - ay, bx - ax) + (rnd.nextBoolean() ? 1 : -1) * (0.6f + rnd.nextFloat() * 0.6f);
+            float[] fxs = new float[3], fys = new float[3];
+            fxs[0] = bolt.xs[at]; fys[0] = bolt.ys[at];
+            for (int i = 1; i < 3; i++) {
+                fxs[i] = fxs[i - 1] + (float) Math.cos(a) * 4 + (rnd.nextFloat() - 0.5f) * 3;
+                fys[i] = fys[i - 1] + (float) Math.sin(a) * 4 + (rnd.nextFloat() - 0.5f) * 3;
+            }
+            bolt.forks.add(new float[][]{fxs, fys});
+        }
+        bolts.add(bolt);
+        return new float[][]{bolt.xs, bolt.ys};
+    }
+
     // ============================================================ drawing
     void render() {
         // walls: one dark outline round them all, then the crystal and stone
@@ -2252,6 +2544,7 @@ final class Bend {
         Stick owner = World.src;
         static final int R = 16, STEPS = 5;
         boolean ice, attack, dead;
+        boolean pierce, freezeAll, rect;   // stunning spikes and columns: hold the limbs they catch
         int edge, team, t, growT, life;
         float bx, by, maxH, halfW, hp;
         Shard[] shards;
@@ -2269,6 +2562,7 @@ final class Bend {
         float height() { return maxH * scale(); }
 
         float halfWidthAt(float v) {
+            if (rect) return halfW + 0.5f;
             float h = Math.max(1, height());
             return halfW * (1 - 0.55f * Math.max(0, v) / h) + 0.5f;
         }

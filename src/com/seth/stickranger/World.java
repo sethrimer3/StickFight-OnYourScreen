@@ -220,6 +220,7 @@ final class World {
 
     /** Fresh stickman standing on edge `e` with his feet at (fx, fy). */
     void spawnMan(Stick s, float fx, float fy, int e) {
+        s.clearStuns();
         s.body.reset(fx, fy, D[e][0], D[e][1]);
         s.body.dragJoint = -1;
         s.team = slotTeam[s.slot];
@@ -245,6 +246,7 @@ final class World {
         s.cls = slotClass[s.slot];
         s.cdA = 20; s.cdB = 40; s.cdC = 60; s.cdD = 300 + rnd.nextInt(300); s.cdWall = 0;
         s.cdE = 120; s.cdF = 150; s.cdShield = 0;
+        s.cdG = 250 + rnd.nextInt(300);
         s.hoverT = 0; s.shieldT = 0; s.beamOn = false;
         s.leaping = false;
         s.rollT = 0;
@@ -343,6 +345,7 @@ final class World {
         for (int i = 0; i < s.ghAge.length; i++) s.ghAge[i]++;
 
         if (s.dead) { tickDead(s); return; }
+        updateStuns(s);
 
         if (man.dragJoint >= 0 && (s.leaping || s.rollT > 0)) {   // grabbed mid-move
             s.leaping = false;
@@ -353,9 +356,17 @@ final class World {
 
         Stick foe = chooseFoe(s);
         updateMind(s, foe != null || !slimes.isEmpty() || !bats.isEmpty());
+        boolean torsoOut = s.torsoOut(), legsOut = s.legsOut();
         boolean upright = s.attached && man.dragJoint < 0 && man.airborne < StickBody.AIRBORNE_GRACE
-                && !s.leaping && s.rollT <= 0 && s.act != Stick.ACT_SLEEP;
-        if (upright) {
+                && !s.leaping && s.rollT <= 0 && s.act != Stick.ACT_SLEEP && !torsoOut;
+        if (s.cls == Stick.CLASS_NONE && (s.armROut() || torsoOut)) {
+            // his weapon arm is frozen or zapped: no swing, no shot, no heal until it's free
+            s.swingTick = s.rangedTick = s.castTick = -1;
+            s.swingCd = Math.max(s.swingCd, 2);
+            s.rangedCd = Math.max(s.rangedCd, 2);
+            s.healCd = Math.max(s.healCd, 2);
+        }
+        if (upright && !legsOut) {
             tryDodge(s);
             upright = !s.leaping && s.rollT <= 0;
         }
@@ -378,7 +389,7 @@ final class World {
                     : perimDiff(me, perim(foe.edge, foe.body.feetX(), foe.body.feetY()));
             boolean foeReachable = foe != null && foe.attached && !(s.topLock && s.edge == TOP && foe.edge != TOP);
             boolean free = s.swingTick < 0 && s.castTick < 0 && s.rangedTick < 0;
-            boolean canLeap = free && s.leapCd <= 0;
+            boolean canLeap = free && s.leapCd <= 0 && !legsOut;
             boolean onTopHome = s.topLock && s.edge == TOP;
             boolean goHome = s.topLock && s.edge != TOP;          // knocked or jumped off the top: get back up
 
@@ -475,7 +486,7 @@ final class World {
                 else if (s.rangedTick < 0 && s.rangedCd <= 0) s.rangedTick = 0;
             }
             if (s.staggerT > 0) walk = false;                  // reeling from a hit
-            if (walk && !s.leaping) {
+            if (walk && !s.leaping && !legsOut) {
                 fwdX = T[s.edge][0] * s.dir;
                 fwdY = T[s.edge][1] * s.dir;
             }
@@ -539,6 +550,7 @@ final class World {
         if (!man.isFinite()) { spawnMan(s, gw * 0.5f, maxY, BOTTOM); return; }
         bend.collideMan(s);                                     // ice walls are solid
         sand.collideMan(s);                                     // so is sand, unless he kicks through it
+        man.applyPins();                                        // frozen limbs stay put
 
         // ---- landing a leap ----
         if (s.leaping) {
@@ -1495,6 +1507,7 @@ final class World {
     // ================= death, god rays, reassembly =================
     /** He falls apart: every bone becomes its own little rigid stick, flung outward. */
     void die(Stick s) {
+        s.clearStuns();
         if (levelsOn && s.lastBy != null && s.lastBy != s && s.lastBy.team != s.team
                 && clock - s.lastByClock < 250 && men.contains(s.lastBy)) levelUp(s.lastBy);
         s.lastBy = null;
@@ -1770,6 +1783,121 @@ final class World {
                 st.fuse = STAR_FUSE;
             }
             if (st.explodes && !st.stuck && --st.life <= 0) { shatter(st); stars.remove(i); }
+        }
+    }
+
+    // ================= stuns =================
+    static final int ZAP_MIN = 80, ZAP_SPREAD = 70;
+
+    /**
+     * Freeze a joint in place, held by `by` (an ice or rock spike, or an ice
+     * column) until that's gone. A frozen torso freezes all of him.
+     */
+    void freezeJoint(Stick s, int j, Object by) {
+        if (s.dead || s.body.dragJoint == j) return;
+        s.body.pin(j);
+        s.holder[j] = by;
+        if (j == StickBody.NECK || j == StickBody.WAIST) {
+            for (int k = 0; k < StickBody.N; k++) if (!s.body.pinned[k]) { s.body.pin(k); s.holder[k] = by; }
+        }
+        stopStunnedMoves(s);
+    }
+
+    /** Zap a joint: it goes slack for a while. A zapped torso drops all of him in a heap. */
+    void zapJoint(Stick s, int j) {
+        if (s.dead) return;
+        int t = ZAP_MIN + rnd.nextInt(ZAP_SPREAD);
+        s.zapT[j] = Math.max(s.zapT[j], t);
+        if (j == StickBody.NECK || j == StickBody.WAIST) {
+            for (int k = 0; k < StickBody.N; k++) s.zapT[k] = Math.max(s.zapT[k], t - rnd.nextInt(20));
+        }
+        for (int k = 0; k < StickBody.N; k++) if (s.zapT[k] > 0) s.body.slack[k] = true;
+        s.body.anySlack = true;
+        stopStunnedMoves(s);
+    }
+
+    /** The ice or stone `h` is gone: every limb it held is free. */
+    void releaseHolder(Object h) {
+        for (Stick s : men) {
+            boolean any = false;
+            for (int j = 0; j < StickBody.N; j++) {
+                if (s.holder[j] != h) continue;
+                s.body.pinned[j] = false;
+                s.holder[j] = null;
+            }
+            for (int j = 0; j < StickBody.N; j++) any |= s.body.pinned[j];
+            s.body.anyPinned = any;
+        }
+    }
+
+    /** Whatever he was doing with a limb that's just been stunned stops right now. */
+    void stopStunnedMoves(Stick s) {
+        if (s.cls == Stick.CLASS_NONE) {
+            if (s.armROut() || s.torsoOut()) s.swingTick = s.rangedTick = s.castTick = -1;
+        } else if (s.move >= 0) {
+            boolean out = s.move == Bend.F_KICK ? s.legsOut() : (s.armROut() || s.armLOut());
+            if (out || s.torsoOut()) bend.cancel(s);
+        }
+        if (s.torsoOut()) s.swingTick = -1;                          // tech energy blade
+    }
+
+    /** Count zaps down; let go of limbs whose ice or rock has melted or broken. */
+    void updateStuns(Stick s) {
+        StickBody b = s.body;
+        boolean anySlack = false, anyPin = false;
+        for (int j = 0; j < StickBody.N; j++) {
+            if (s.zapT[j] > 0) s.zapT[j]--;
+            b.slack[j] = s.zapT[j] > 0;
+            anySlack |= b.slack[j];
+            if (b.pinned[j] && (s.holder[j] == null || bend.holderGone(s.holder[j]))) {
+                b.pinned[j] = false;
+                s.holder[j] = null;
+            }
+            anyPin |= b.pinned[j];
+        }
+        b.anySlack = anySlack;
+        b.anyPinned = anyPin;
+        if (anySlack && clock % 3 == 0) {
+            for (int j = 0; j < StickBody.N; j++) {
+                if (!b.slack[j] || rnd.nextInt(3) != 0) continue;   // crackling: sparks jumping off zapped limbs
+                Particle p = new Particle();
+                p.x = b.x[j]; p.y = b.y[j];
+                p.vx = (rnd.nextFloat() - 0.5f) * 1.2f; p.vy = (rnd.nextFloat() - 0.5f) * 1.2f;
+                p.color = rnd.nextInt(3) == 0 ? Bend.TIP_CORE : Bend.BOLT_CORE;
+                p.life = 3 + rnd.nextInt(3);
+                parts.add(p);
+            }
+        }
+    }
+
+    /** Colour of a bone with stunned ends: ice-blue, stone, or flickering with electricity. */
+    int stunBone(Stick s, int a, int b, int normal) {
+        Object h = s.body.pinned[a] ? s.holder[a] : s.body.pinned[b] ? s.holder[b] : null;
+        if (h != null) return bend.holderIce(h) ? Bend.ICE[4] : Bend.ROCK[4];
+        if (s.body.slack[a] || s.body.slack[b]) {
+            int f = (clock + a * 3) % 7;
+            return f < 2 ? Bend.BOLT_CORE : f < 3 ? Bend.TIP_CORE : normal;
+        }
+        return normal;
+    }
+
+    /** Ice or stone crusted round each frozen joint; little arcs of lightning on zapped ones. */
+    void drawStuns(Stick s) {
+        StickBody b = s.body;
+        for (int j = 0; j < StickBody.N; j++) {
+            int x = Math.round(b.x[j]), y = Math.round(b.y[j]);
+            if (b.pinned[j]) {
+                boolean ice = bend.holderIce(s.holder[j]);
+                int[] pal = ice ? Bend.ICE : Bend.ROCK;
+                put(x - 1, y, pal[3]); put(x + 1, y, pal[2]); put(x, y - 1, pal[4]); put(x, y + 1, pal[2]);
+                put(x, y, ice ? Bend.ICE[5] : Bend.ROCK[5]);
+                if ((x + y) % 2 == 0) { put(x - 1, y - 1, pal[4]); put(x + 1, y + 1, pal[1]); }
+            } else if (b.slack[j] && (clock + j) % 4 < 2) {
+                int k = StickBody.BONES[j % StickBody.BONES.length][1];
+                float mx = (b.x[j] + b.x[k]) / 2 + (rnd.nextFloat() - 0.5f) * 3, my = (b.y[j] + b.y[k]) / 2 + (rnd.nextFloat() - 0.5f) * 3;
+                line(b.x[j], b.y[j], mx, my, Bend.BOLT_CORE);
+                put(Math.round(mx), Math.round(my), Bend.TIP_CORE);
+            }
         }
     }
 
@@ -2291,6 +2419,10 @@ final class World {
     // ================= input =================
     void grab(Stick s, float x, float y) {
         if (s.dead) return;
+        if (s.anyStun()) {                    // your finger breaks him out of the ice and shakes off the shock
+            for (int j = 0; j < StickBody.N; j++) if (s.body.pinned[j]) bend.stunBurst(s.body.x[j], s.body.y[j], s.holder[j]);
+            s.clearStuns();
+        }
         s.lockBeforeGrab = s.topLock;
         s.topLock = false;
         s.body.grab(x, y);
@@ -2576,9 +2708,10 @@ final class World {
         hdx /= hl; hdy /= hl;
         int cxh = Math.round(x[StickBody.HEAD] + hdx * 0.8f);
         int cyh = Math.round(y[StickBody.HEAD] + hdy * 0.8f);
+        boolean stun = s.anyStun();
         for (int[] b : StickBody.BONES) {
             if (b[0] == StickBody.HEAD || b[1] == StickBody.HEAD) continue;
-            line(x[b[0]], y[b[0]], x[b[1]], y[b[1]], body);
+            line(x[b[0]], y[b[0]], x[b[1]], y[b[1]], stun ? withAlpha(stunBone(s, b[0], b[1], body), alpha) : body);
         }
         float nx = x[StickBody.NECK], ny = y[StickBody.NECK];
         float ddx = nx - cxh, ddy = ny - cyh;
@@ -2588,6 +2721,7 @@ final class World {
             line(nx, ny, cxh + ddx * k, cyh + ddy * k, body);
         }
         drawHead(cxh, cyh, head);
+        if (stun) drawStuns(s);
         if (s.cls == Stick.CLASS_TECH) bend.drawTech(s);
 
         // health bar above his head, along the surface he stands on
@@ -2661,6 +2795,7 @@ final class World {
                 if (s.cdD > 0) s.cdD--;
                 if (s.cdE > 0) s.cdE--;
                 if (s.cdF > 0) s.cdF--;
+                if (s.cdG > 0) s.cdG--;
                 if (s.cdWall > 0) s.cdWall--;
                 if (s.cdShield > 0) s.cdShield--;
             }

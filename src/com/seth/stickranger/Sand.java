@@ -352,7 +352,7 @@ final class Sand {
         if (looseCount + heldCount == 0 || s.dead) return;
         StickBody b = s.body;
         for (int j = 0; j < StickBody.N; j++) {
-            if (j == b.dragJoint) continue;
+            if (j == b.dragJoint || b.pinned[j]) continue;
             int i = idx(b.x[j], b.y[j]);
             if (i < 0 || cell[i] == EMPTY) continue;
             float vx = b.x[j] - b.px[j], vy = b.y[j] - b.py[j];
