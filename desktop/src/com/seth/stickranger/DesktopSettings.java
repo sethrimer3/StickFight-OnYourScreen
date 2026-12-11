@@ -185,6 +185,8 @@ final class DesktopSettings {
                 + "and end the round: the first to the KOs to win, or when the clock runs out, whoever has the most KOs or has dealt "
                 + "the most damage. With respawn off, the last one standing wins. Then: GAME!, a podium, the scores, graphs of the "
                 + "round and a timeline of every KO, fall and level up, and the next round starts (click to skip). "
+                + "Put two or more stickmen on the same team for a team battle: teammates share one score (their KOs or damage "
+                + "add up) and win or lose together, and nobody gets credit for hitting a teammate. "
                 + "When every stickman is on one team, slimes, bats and armadillos count as KOs."), full(3));
         add(stickPage, rounds);
         JPanel rules = section("Fighting");

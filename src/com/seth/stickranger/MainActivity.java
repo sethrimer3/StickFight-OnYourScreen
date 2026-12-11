@@ -97,7 +97,8 @@ public class MainActivity extends Activity {
         LinearLayout rounds = card("Rounds");
         rounds.addView(text("Free play is the endless fight. The others keep score and end the round: first to the KOs to win, "
                 + "or when the clock runs out, most KOs or most damage. Then a podium, the scores, graphs and a timeline of the "
-                + "round (tap to skip). With respawn off, the last one standing wins.", 14, MUTED));
+                + "round (tap to skip). With respawn off, the last one standing wins. Put two or more stickmen on one team for a "
+                + "team battle: teammates share one score.", 14, MUTED));
         chipRow(rounds, "Ruleset", new String[]{"Free play", "First to N KOs", "Timed: KOs", "Timed: damage"}, null,
                 prefs.getInt(StickService.KEY_RULE, Round.FREE), i -> prefs.edit().putInt(StickService.KEY_RULE, i).apply());
         slider(rounds, "KOs to win", 1, 20, prefs.getInt(StickService.KEY_KOS, 3),
