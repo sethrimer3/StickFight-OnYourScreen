@@ -93,6 +93,17 @@ final class World {
     final Random rnd = new Random();
     final Bend bend = new Bend(this);
     final Sand sand = new Sand(this);
+
+    // ---- levels ----
+    boolean levelsOn = false;
+    /**
+     * Whose attack is being worked out right now: the stickman being ticked, or
+     * the owner of the projectile being moved. Projectiles copy it when they're
+     * made, so every hit can be credited to (and scaled by) the right stickman.
+     * Static so projectile field initialisers can read it; one World runs at a time.
+     */
+    static Stick src;
+    boolean srcMelee;                               // inside a sword or staff hit
     int gw, gh;              // grid size in game pixels
     float minC = 1, maxX, maxY;
     int clock = 0;
@@ -271,18 +282,22 @@ final class World {
         }
 
         for (Stick s : men) tickMan(s);
+        src = null;
         bend.tick();
         sand.tick();
+        src = null;
 
         for (int i = slimes.size() - 1; i >= 0; i--) {
             Slime sl = slimes.get(i);
+            src = null;
             sl.tick(this);
-            if (sl.hp <= 0) { burstSlime(sl); slimes.remove(i); cheerNear(sl.cx(), sl.cy()); }
+            if (sl.hp <= 0) { creditMonster(sl.lastBy); burstSlime(sl); slimes.remove(i); cheerNear(sl.cx(), sl.cy()); }
         }
         for (int i = bats.size() - 1; i >= 0; i--) {
             Bat b = bats.get(i);
+            src = null;
             b.tick(this);
-            if (b.hp <= 0) { burstBat(b); bats.remove(i); cheerNear(b.x, b.y); }
+            if (b.hp <= 0) { creditMonster(b.lastBy); burstBat(b); bats.remove(i); cheerNear(b.x, b.y); }
         }
         tickArrows();
         tickStars();
@@ -290,6 +305,7 @@ final class World {
         tickPuffs();
         tickBullets();
         tickOrbs();
+        src = null;
         tickParticles();
         for (int i = zzz.size() - 1; i >= 0; i--) {
             float[] z = zzz.get(i);
@@ -301,6 +317,7 @@ final class World {
     }
 
     void tickMan(Stick s) {
+        src = s;
         StickBody man = s.body;
         if (s.bumpCd > 0) s.bumpCd--;
         if (s.hitCd > 0) s.hitCd--;
@@ -313,6 +330,7 @@ final class World {
         if (s.raysAfter > 0) s.raysAfter--;
         if (s.muzzle > 0) s.muzzle--;
         if (s.healCd > 0) s.healCd--;
+        if (levelsOn) levelTick(s);
         if (s.healFlash > 0) s.healFlash--;
         if (s.leapCd > 0) s.leapCd--;
         if (s.dodgeCd > 0) s.dodgeCd--;
@@ -1261,12 +1279,13 @@ final class World {
             if (sweep > 0) {
                 float spin = (s.swingA1 - s.swingA0) / (SWING_TICKS * (1 - SWING_WINDUP));
                 float c = (float) Math.cos(s.swingAngle), sn = (float) Math.sin(s.swingAngle);
-                float tipV = Math.max(-4.5f, Math.min(4.5f, spin * (SWING_REACH + BLADE_LEN)));
-                sand.swipe(nx + c * SWING_REACH, ny + sn * SWING_REACH, nx + c * (SWING_REACH + BLADE_LEN),
-                        ny + sn * (SWING_REACH + BLADE_LEN), -sn * tipV, c * tipV, s.team);
+                float blade = BLADE_LEN * s.mLen;
+                float tipV = Math.max(-4.5f, Math.min(4.5f, spin * (SWING_REACH + blade)));
+                sand.swipe(nx + c * SWING_REACH, ny + sn * SWING_REACH, nx + c * (SWING_REACH + blade),
+                        ny + sn * (SWING_REACH + blade), -sn * tipV, c * tipV, s.team);
                 if (s.trailN == s.trailX.length) popTrail(s);
-                s.trailX[s.trailN] = nx + (float) Math.cos(s.swingAngle) * (SWING_REACH + BLADE_LEN);
-                s.trailY[s.trailN] = ny + (float) Math.sin(s.swingAngle) * (SWING_REACH + BLADE_LEN);
+                s.trailX[s.trailN] = nx + (float) Math.cos(s.swingAngle) * (SWING_REACH + blade);
+                s.trailY[s.trailN] = ny + (float) Math.sin(s.swingAngle) * (SWING_REACH + blade);
                 s.trailN++;
             }
             if (++s.swingTick > SWING_TICKS) s.swingTick = -1;
@@ -1276,8 +1295,8 @@ final class World {
 
         if (s.usingRanged && upright && aim) {
             float hx = man.x[StickBody.HAND_R], hy = man.y[StickBody.HAND_R];
-            float speed = s.ranged == Stick.RANGED_BOW ? ARROW_SPEED
-                    : s.ranged == Stick.RANGED_GUN ? BULLET_SPEED : STAR_SPEED;
+            float speed = (s.ranged == Stick.RANGED_BOW ? ARROW_SPEED
+                    : s.ranged == Stick.RANGED_GUN ? BULLET_SPEED : STAR_SPEED) * s.mProjSpeed;
             float g = s.ranged == Stick.RANGED_BOW ? ARROW_G : 0;
             // lead the target, and aim a little high for arrow drop
             float t = (float) Math.hypot(tX - hx, tY - hy) / speed;
@@ -1291,13 +1310,15 @@ final class World {
                 man.handTX = nx + ax * BOW_REACH;
                 man.handTY = ny + ay * BOW_REACH;
                 if (s.rangedTick >= 0 && ++s.rangedTick >= BOW_DRAW) {
-                    float wob = s.aimAngle + (rnd.nextFloat() - 0.5f) * 0.3f;   // he doesn't always hit
-                    Arrow a = new Arrow();
-                    a.x = hx + (float) Math.cos(wob) * 2; a.y = hy + (float) Math.sin(wob) * 2;
-                    a.vx = (float) Math.cos(wob) * ARROW_SPEED; a.vy = (float) Math.sin(wob) * ARROW_SPEED;
-                    a.gx = dx * ARROW_G; a.gy = dy * ARROW_G;
-                    a.team = s.team;
-                    arrows.add(a);
+                    for (int k = 0; k <= s.extraProj; k++) {   // levelled up: a fan of arrows
+                        float wob = s.aimAngle + (rnd.nextFloat() - 0.5f) * 0.3f + fan(k);   // he doesn't always hit
+                        Arrow a = new Arrow();
+                        a.x = hx + (float) Math.cos(wob) * 2; a.y = hy + (float) Math.sin(wob) * 2;
+                        a.vx = (float) Math.cos(wob) * speed; a.vy = (float) Math.sin(wob) * speed;
+                        a.gx = dx * ARROW_G; a.gy = dy * ARROW_G;
+                        a.team = s.team;
+                        arrows.add(a);
+                    }
                     s.rangedTick = -1;
                     s.rangedCd = BOW_COOLDOWN;
                 }
@@ -1307,7 +1328,10 @@ final class World {
                 man.handTY = ny + ay * (BOW_REACH - kick);
                 if (s.rangedTick == 0) s.shotsLeft = GUN_BURST;
                 if (s.rangedTick >= 0) {
-                    if (s.rangedTick % GUN_INTERVAL == 0 && s.shotsLeft > 0) { fireBullet(s, hx, hy, dx, dy); s.shotsLeft--; }
+                    if (s.rangedTick % GUN_INTERVAL == 0 && s.shotsLeft > 0) {
+                        for (int k = 0; k <= s.extraProj; k++) fireBullet(s, hx, hy, dx, dy);
+                        s.shotsLeft--;
+                    }
                     s.rangedTick++;
                     if (s.shotsLeft <= 0) { s.rangedTick = -1; s.rangedCd = GUN_COOLDOWN; }
                 }
@@ -1315,7 +1339,7 @@ final class World {
                 man.handTX = nx + ax * BOW_REACH;
                 man.handTY = ny + ay * BOW_REACH;
                 if (s.rangedTick >= 0) {
-                    for (int k = 0; k < FLAME_PER_TICK; k++) pour(s, hx, hy, dx, dy, false);
+                    for (int k = 0; k < FLAME_PER_TICK + s.extraProj; k++) pour(s, hx, hy, dx, dy, false);
                     if (++s.rangedTick >= FLAME_BURST) { s.rangedTick = -1; s.rangedCd = FLAME_COOLDOWN; }
                 }
             } else {
@@ -1325,17 +1349,19 @@ final class World {
                 man.handTX = nx + ax * reach - dx * (winding ? 2 : 0);
                 man.handTY = ny + ay * reach - dy * (winding ? 2 : 0);
                 if (s.rangedTick >= 0 && ++s.rangedTick >= STAR_WINDUP) {
-                    float wob = s.aimAngle + (rnd.nextFloat() - 0.5f) * 0.25f;
-                    Star st = new Star();
-                    st.points = s.starPoints;
-                    st.radius = starRadius(st.points);
-                    st.x = nx + (float) Math.cos(wob) * 6; st.y = ny + (float) Math.sin(wob) * 6;
-                    st.vx = (float) Math.cos(wob) * STAR_SPEED; st.vy = (float) Math.sin(wob) * STAR_SPEED;
-                    st.spinDir = rnd.nextBoolean() ? 1 : -1;
-                    st.life = STAR_LIFE;
-                    st.damage = st.points - 1;
-                    st.team = s.team;
-                    stars.add(st);
+                    for (int k = 0; k <= s.extraProj; k++) {   // levelled up: several stars at once
+                        float wob = s.aimAngle + (rnd.nextFloat() - 0.5f) * 0.25f + fan(k);
+                        Star st = new Star();
+                        st.points = s.starPoints;
+                        st.radius = starRadius(st.points);
+                        st.x = nx + (float) Math.cos(wob) * 6; st.y = ny + (float) Math.sin(wob) * 6;
+                        st.vx = (float) Math.cos(wob) * speed; st.vy = (float) Math.sin(wob) * speed;
+                        st.spinDir = rnd.nextBoolean() ? 1 : -1;
+                        st.life = STAR_LIFE;
+                        st.damage = st.points - 1;
+                        st.team = s.team;
+                        stars.add(st);
+                    }
                     s.rangedTick = -1;
                     s.rangedCd = STAR_COOLDOWN;
                 }
@@ -1355,10 +1381,16 @@ final class World {
     }
 
     void swordHits(Stick s, float nx, float ny) {
+        srcMelee = true;
+        swordHitsInner(s, nx, ny);
+        srcMelee = false;
+    }
+
+    void swordHitsInner(Stick s, float nx, float ny) {
         float mid = s.swingA0 + (s.swingA1 - s.swingA0) * 0.5f;
         float ax = (float) Math.cos(mid), ay = (float) Math.sin(mid);
         boolean staff = s.melee == Stick.MELEE_STAFF && s.cls == Stick.CLASS_NONE;
-        float reach = SWING_REACH + (staff ? STAFF_LEN : BLADE_LEN) + 3;
+        float reach = SWING_REACH + (staff ? STAFF_LEN : BLADE_LEN * s.mLen) + 3;
         int dmg = staff ? DMG_STAFF : DMG_SWORD;
         for (Slime sl : slimes) {
             float rx = sl.cx() - nx, ry = sl.cy() - ny;
@@ -1412,6 +1444,11 @@ final class World {
         if (contact) { if (s.bumpCd > 0) return; s.bumpCd = 60; }
         else { if (s.hitCd > 0) return; s.hitCd = 4; }
         if (byMan) dmg *= pvpMult;
+        if (src != null && src != s && src.team != s.team) {
+            if (byMan) dmg *= dmgMul(src);
+            s.lastBy = src;
+            s.lastByClock = clock;
+        }
         if (bend.shieldAbsorb(s, dmg, vx, vy)) return;                   // energy shield
         s.body.impulse(vx, vy);
         // flinch: the head snaps with the blow, he reels for a moment; a sleeper or sitter is up at once
@@ -1442,6 +1479,9 @@ final class World {
     // ================= death, god rays, reassembly =================
     /** He falls apart: every bone becomes its own little rigid stick, flung outward. */
     void die(Stick s) {
+        if (levelsOn && s.lastBy != null && s.lastBy != s && s.lastBy.team != s.team
+                && clock - s.lastByClock < 250 && men.contains(s.lastBy)) levelUp(s.lastBy);
+        s.lastBy = null;
         s.hp = 0;
         s.dead = true;
         s.deadTimer = 0;
@@ -1585,6 +1625,7 @@ final class World {
     void tickArrows() {
         for (int i = arrows.size() - 1; i >= 0; i--) {
             Arrow a = arrows.get(i);
+            src = a.owner;
             if (a.stuck) { if (--a.life <= 0) arrows.remove(i); continue; }
             float ox = a.x, oy = a.y;
             a.vx += a.gx; a.vy += a.gy;
@@ -1639,6 +1680,7 @@ final class World {
     void tickStars() {
         for (int i = stars.size() - 1; i >= 0; i--) {
             Star st = stars.get(i);
+            src = st.owner;
             if (st.stuck) {
                 if (st.hostBat != null) {
                     if (st.hostBat.hp <= 0) { shatter(st); stars.remove(i); continue; }
@@ -1730,6 +1772,7 @@ final class World {
     void tickShards() {
         for (int i = shards.size() - 1; i >= 0; i--) {
             Shard sh = shards.get(i);
+            src = sh.owner;
             sh.x += sh.vx; sh.y += sh.vy;
             boolean hit = false;
             for (Bat b : bats) {
@@ -1783,14 +1826,15 @@ final class World {
     void castHeal(Stick s) {
         Stick t = s.healTarget;
         if (t == null || t.dead) return;
-        if (t == s) { heal(s, HEAL_AMOUNT); return; }
-        heal(s, HEAL_SELF);                            // every cast mends the caster a little too
+        if (t == s) { heal(s, HEAL_AMOUNT * s.mHeal); return; }
+        heal(s, HEAL_SELF * s.mHeal);                  // every cast mends the caster a little too
         HealOrb o = new HealOrb();
         StickBody b = s.body;
         float dx = D[s.edge][0], dy = D[s.edge][1];
         o.x = b.x[StickBody.HAND_R] - dx * STAFF_LEN;
         o.y = b.y[StickBody.HAND_R] - dy * STAFF_LEN;
         o.target = t;
+        o.amount = HEAL_AMOUNT * s.mHeal;
         o.life = 120;
         orbs.add(o);
     }
@@ -1820,7 +1864,7 @@ final class World {
             if (o.target.dead || --o.life <= 0) { orbs.remove(i); continue; }
             float rx = o.target.waistX() - o.x, ry = o.target.waistY() - o.y;
             float d = (float) Math.hypot(rx, ry);
-            if (d < 3) { heal(o.target, HEAL_AMOUNT); orbs.remove(i); continue; }
+            if (d < 3) { heal(o.target, o.amount); orbs.remove(i); continue; }
             float sp = Math.min(3.2f, d);
             o.x += rx / d * sp; o.y += ry / d * sp;
             if (o.life % 2 == 0) {
@@ -1876,8 +1920,8 @@ final class World {
         float bx = hx + (float) Math.cos(s.aimAngle) * 4, by = hy + (float) Math.sin(s.aimAngle) * 4;
         Bullet b = new Bullet();
         b.x = b.px = bx; b.y = b.py = by;
-        b.vx = ca * BULLET_SPEED * (0.92f + rnd.nextFloat() * 0.16f);
-        b.vy = sa * BULLET_SPEED * (0.92f + rnd.nextFloat() * 0.16f);
+        b.vx = ca * BULLET_SPEED * s.mProjSpeed * (0.92f + rnd.nextFloat() * 0.16f);
+        b.vy = sa * BULLET_SPEED * s.mProjSpeed * (0.92f + rnd.nextFloat() * 0.16f);
         b.life = BULLET_LIFE;
         b.team = s.team;
         bullets.add(b);
@@ -1898,6 +1942,7 @@ final class World {
     void tickBullets() {
         for (int i = bullets.size() - 1; i >= 0; i--) {
             Bullet b = bullets.get(i);
+            src = b.owner;
             b.px = b.x; b.py = b.y;
             boolean hit = false;
             // two half-steps so fast rounds can't skip through a bat or a thin stickman
@@ -1908,7 +1953,7 @@ final class World {
                     if (bat.hp > 0 && Math.hypot(b.x - bat.x, b.y - bat.y) < 3.5f) { bat.damage(DMG_BULLET); hit = true; break; }
                 }
                 if (!hit) for (Slime sl : slimes) {
-                    if (Math.hypot(b.x - sl.cx(), b.y - sl.cy()) < 3.5f) { sl.hp -= DMG_BULLET; sl.flash = 2; hit = true; break; }
+                    if (Math.hypot(b.x - sl.cx(), b.y - sl.cy()) < 3.5f) { sl.hp -= scaleDmg(DMG_BULLET); sl.lastBy = src; sl.flash = 2; hit = true; break; }
                 }
                 if (!hit) {
                     Stick o = manHitAt(b.x, b.y, b.team, 2f, null);
@@ -1972,7 +2017,7 @@ final class World {
     void pour(Stick s, float hx, float hy, float dx, float dy, boolean orange) {
         float spread = (rnd.nextFloat() + rnd.nextFloat() + rnd.nextFloat() - 1.5f) * 0.36f;
         float a = s.aimAngle + spread;
-        float speed = FLAME_SPEED * (0.75f + rnd.nextFloat() * 0.45f);
+        float speed = FLAME_SPEED * s.mProjSpeed * (0.75f + rnd.nextFloat() * 0.45f);   // faster flames reach further
         Puff p = new Puff();
         p.ember = rnd.nextFloat() < 0.08f;
         float head = rnd.nextFloat();
@@ -1997,6 +2042,7 @@ final class World {
     void tickPuffs() {
         for (int i = puffs.size() - 1; i >= 0; i--) {
             Puff p = puffs.get(i);
+            src = p.owner;
             p.age += 1;
             if (p.age >= p.life) { puffs.remove(i); continue; }
             p.x += p.vx; p.y += p.vy;
@@ -2016,7 +2062,7 @@ final class World {
             }
             for (Slime sl : slimes) {
                 if (sl.burnCd <= 0 && Math.hypot(sl.cx() - p.x, sl.cy() - p.y) < r + 2) {
-                    sl.hp -= FLAME_DMG; sl.flash = 3; sl.burnCd = FLAME_BURN_CD;
+                    sl.hp -= scaleDmg(FLAME_DMG); sl.lastBy = src; sl.flash = 3; sl.burnCd = FLAME_BURN_CD;
                 }
             }
             Stick o = manHitAt(p.x, p.y, p.team, r, null);
@@ -2091,6 +2137,7 @@ final class World {
         if (live.isEmpty()) return;
         Stick host = live.get(rnd.nextInt(live.size()));
         Slime sl = new Slime();
+        sl.w = this;
         sl.floor = host.edge;
         float len = (sl.floor == BOTTOM || sl.floor == TOP) ? (maxX - minC) : (maxY - minC);
         for (int tries = 0; tries < 10; tries++) {
@@ -2110,6 +2157,7 @@ final class World {
     void spawnBat() {
         if (gw < 40) return;
         Bat b = new Bat();
+        b.w = this;
         b.x = 10 + rnd.nextFloat() * (gw - 20);
         b.y = 10 + rnd.nextFloat() * (gh * 0.5f);
         b.pickTarget(this);
@@ -2459,6 +2507,158 @@ final class World {
                 float o = i - 4;
                 put(Math.round(bx + tx * o), Math.round(by + ty * o), withAlpha(i < filled ? BAR_FULL : BAR_EMPTY, ba));
             }
+            if (levelsOn) {
+                int col = s.levelFlash > 0 && (clock / 3) % 2 == 0 ? 0xFFFFFFFF : LEVEL_GOLD;
+                drawNumber(s.level, bx + tx * 6, by + ty * 6, tx, ty, -upX, -upY, withAlpha(col, ba));
+            }
+        }
+    }
+
+    // ================= levels =================
+    static final int LEVEL_GOLD = 0xFFFFD84A;
+    static final float LEVEL_STEP = 1.10f, LEVEL_RARE = 0.10f;
+
+    void setLevels(boolean on) {
+        if (on == levelsOn) return;
+        levelsOn = on;
+        if (!on) for (Stick s : men) s.resetLevel();
+    }
+
+    /** How much harder `a`'s current attack hits, from his levels. */
+    float dmgMul(Stick a) {
+        if (a == null || !levelsOn) return 1;
+        if (a.cls == Stick.CLASS_NONE) return srcMelee ? a.mMeleeDmg : a.mRangedDmg;
+        return a.mBendDmg;
+    }
+
+    /** Integer damage scaled by the attacker's level, rounding by chance so +10% still counts. */
+    int scaleDmg(int d) {
+        float m = dmgMul(src);
+        if (m == 1) return d;
+        float f = d * m;
+        int i = (int) f;
+        if (rnd.nextFloat() < f - i) i++;
+        return i;
+    }
+
+    /** Spread for the k-th of several projectiles fired at once: 0, then alternating sides. */
+    static float fan(int k) {
+        if (k == 0) return 0;
+        int side = (k % 2 == 1) ? 1 : -1;
+        return side * 0.14f * ((k + 1) / 2);
+    }
+
+    /** Attack speed: extra cooldown ticks, a fraction at a time. */
+    void levelTick(Stick s) {
+        if (s.levelFlash > 0) s.levelFlash--;
+        s.accMelee += s.mMeleeRate - 1;
+        while (s.accMelee >= 1) { s.accMelee -= 1; if (s.swingCd > 0) s.swingCd--; }
+        s.accRanged += s.mRangedRate - 1;
+        while (s.accRanged >= 1) { s.accRanged -= 1; if (s.rangedCd > 0) s.rangedCd--; }
+        s.accHeal += s.mHealRate - 1;
+        while (s.accHeal >= 1) { s.accHeal -= 1; if (s.healCd > 0) s.healCd--; }
+        if (s.cls != Stick.CLASS_NONE) {
+            s.accBend += s.mBendRate - 1;
+            while (s.accBend >= 1) {
+                s.accBend -= 1;
+                if (s.cdA > 0) s.cdA--;
+                if (s.cdB > 0) s.cdB--;
+                if (s.cdC > 0) s.cdC--;
+                if (s.cdD > 0) s.cdD--;
+                if (s.cdE > 0) s.cdE--;
+                if (s.cdF > 0) s.cdF--;
+                if (s.cdWall > 0) s.cdWall--;
+                if (s.cdShield > 0) s.cdShield--;
+            }
+        }
+    }
+
+    /** Monster kills count double-slow: every second one is a level. */
+    void creditMonster(Stick k) {
+        if (!levelsOn || k == null || !men.contains(k)) return;
+        if (++k.monsterKills % 2 == 0) levelUp(k);
+    }
+
+    /**
+     * One level: a random stat of what he fights with goes up by 10%. One time
+     * in ten it's a rarer, stronger upgrade (an extra projectile per shot, or a
+     * big boost for weapons that don't shoot).
+     */
+    void levelUp(Stick s) {
+        s.level = Math.min(99, s.level + 1);
+        boolean rare = rnd.nextFloat() < LEVEL_RARE;
+        // stats: 0 melee dmg, 1 melee rate, 2 sword length, 3 heal, 4 heal rate,
+        //        5 ranged dmg, 6 ranged rate, 7 projectile speed, 8 bend dmg, 9 bend rate
+        int[] pool;
+        if (s.cls != Stick.CLASS_NONE) pool = new int[]{8, 9, 7};
+        else if (rnd.nextBoolean()) pool = s.melee == Stick.MELEE_STAFF ? new int[]{0, 3, 4} : new int[]{0, 1, 2};
+        else {
+            pool = new int[]{5, 6, 7};
+            if (rare && s.extraProj < 4) { s.extraProj++; rare = false; pool = null; }   // one more arrow, star, bullet or flame per shot
+        }
+        if (pool != null) {
+            // a rare melee or bender upgrade is a bigger jump in one stat
+            float step = rare ? 1.25f : LEVEL_STEP;
+            int start = rnd.nextInt(pool.length);
+            for (int k = 0; k < pool.length; k++) {
+                if (bump(s, pool[(start + k) % pool.length], step)) break;   // skip stats already at their cap
+            }
+        }
+        s.barTimer = Stick.BAR_TICKS;
+        s.levelFlash = 40;
+        if (!s.dead) {
+            for (int k = 0; k < 14; k++) {   // a little shower of gold
+                Particle p = new Particle();
+                p.x = s.neckX() + (rnd.nextFloat() - 0.5f) * 8;
+                p.y = s.neckY() + (rnd.nextFloat() - 0.5f) * 8;
+                float up = 0.5f + rnd.nextFloat();
+                p.vx = -D[s.edge][0] * up + (rnd.nextFloat() - 0.5f) * 0.8f;
+                p.vy = -D[s.edge][1] * up + (rnd.nextFloat() - 0.5f) * 0.8f;
+                p.gx = D[s.edge][0] * 0.04f; p.gy = D[s.edge][1] * 0.04f;
+                p.color = k % 3 == 0 ? 0xFFFFFFFF : LEVEL_GOLD;
+                p.life = 18 + rnd.nextInt(14);
+                parts.add(p);
+            }
+        }
+    }
+
+    static final float CAP_DMG = 3, CAP_RATE = 3, CAP_LEN = 2, CAP_HEAL = 3, CAP_PROJ = 2;
+
+    /** Raise one stat by `step`, up to its cap. False if it was already capped. */
+    static boolean bump(Stick s, int stat, float step) {
+        switch (stat) {
+            case 0: if (s.mMeleeDmg >= CAP_DMG) return false; s.mMeleeDmg = Math.min(CAP_DMG, s.mMeleeDmg * step); return true;
+            case 1: if (s.mMeleeRate >= CAP_RATE) return false; s.mMeleeRate = Math.min(CAP_RATE, s.mMeleeRate * step); return true;
+            case 2: if (s.mLen >= CAP_LEN) return false; s.mLen = Math.min(CAP_LEN, s.mLen * step); return true;
+            case 3: if (s.mHeal >= CAP_HEAL) return false; s.mHeal = Math.min(CAP_HEAL, s.mHeal * step); return true;
+            case 4: if (s.mHealRate >= CAP_RATE) return false; s.mHealRate = Math.min(CAP_RATE, s.mHealRate * step); return true;
+            case 5: if (s.mRangedDmg >= CAP_DMG) return false; s.mRangedDmg = Math.min(CAP_DMG, s.mRangedDmg * step); return true;
+            case 6: if (s.mRangedRate >= CAP_RATE) return false; s.mRangedRate = Math.min(CAP_RATE, s.mRangedRate * step); return true;
+            case 7: if (s.mProjSpeed >= CAP_PROJ) return false; s.mProjSpeed = Math.min(CAP_PROJ, s.mProjSpeed * step); return true;
+            case 8: if (s.mBendDmg >= CAP_DMG) return false; s.mBendDmg = Math.min(CAP_DMG, s.mBendDmg * step); return true;
+            default: if (s.mBendRate >= CAP_RATE) return false; s.mBendRate = Math.min(CAP_RATE, s.mBendRate * step); return true;
+        }
+    }
+
+    // 3x5 pixel digits, rows top to bottom, 3 bits each (left = 4)
+    static final int[][] DIGITS = {
+            {7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 3, 1, 7}, {5, 5, 7, 1, 1},
+            {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 2, 2, 2}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}};
+
+    /**
+     * A number in the pixel font, left edge at (x, y) and vertically centred
+     * there; (tx, ty) is "right" and (dx, dy) "down", so it stays upright on any edge.
+     */
+    void drawNumber(int n, float x, float y, float tx, float ty, float dx, float dy, int color) {
+        String str = String.valueOf(n);
+        for (int c = 0; c < str.length(); c++) {
+            int[] g = DIGITS[str.charAt(c) - '0'];
+            for (int r = 0; r < 5; r++)
+                for (int b = 0; b < 3; b++) {
+                    if ((g[r] & (4 >> b)) == 0) continue;
+                    float u = c * 4 + b, v = r - 2;
+                    put(Math.round(x + tx * u + dx * v), Math.round(y + ty * u + dy * v), color);
+                }
         }
     }
 
@@ -2479,8 +2679,9 @@ final class World {
             if (bl < 0.01f) { bx = ux; by = uy; bl = 1; }
             bx /= bl; by /= bl;
         }
-        line(hx + bx, hy + by, hx + bx * BLADE_LEN, hy + by * BLADE_LEN, WOOD);
-        put(Math.round(hx + bx * BLADE_LEN), Math.round(hy + by * BLADE_LEN), WOOD_HI);
+        float bl = BLADE_LEN * s.mLen;
+        line(hx + bx, hy + by, hx + bx * bl, hy + by * bl, WOOD);
+        put(Math.round(hx + bx * bl), Math.round(hy + by * bl), WOOD_HI);
         float gxp = hx + bx * 1.5f, gyp = hy + by * 1.5f;
         line(gxp - by * 1.6f, gyp + bx * 1.6f, gxp + by * 1.6f, gyp - bx * 1.6f, WOOD_DARK);
     }
@@ -2588,12 +2789,14 @@ final class World {
     }
 
     static final class Arrow {
+        Stick owner = src;
         float x, y, vx, vy, gx, gy;
         boolean stuck;
         int life, team = NO_TEAM;
     }
 
     static final class Star {
+        Stick owner = src;
         float x, y, vx, vy, rot, radius, offX, offY;
         int points, spinDir, life, fuse, damage, team = NO_TEAM;
         boolean stuck;
@@ -2603,23 +2806,26 @@ final class World {
     }
 
     static final class HealOrb {
-        float x, y;
+        float x, y, amount = HEAL_AMOUNT;
         int life;
         Stick target;
     }
 
     static final class Bullet {
+        Stick owner = src;
         float x, y, px, py, vx, vy;
         int life, team = NO_TEAM;
     }
 
     static final class Puff {
+        Stick owner = src;
         float x, y, vx, vy, age, life, size, upX, upY;
         boolean ember, orange, jet;   // jet: harmless boot exhaust
         int team = NO_TEAM;
     }
 
     static final class Shard {
+        Stick owner = src;
         float x, y, vx, vy;
         int life, team = NO_TEAM;
         Bat skipBat;
@@ -2662,7 +2868,11 @@ final class World {
         boolean flap, swooping;
         Stick prey;
 
+        World w;
+        Stick lastBy;
+
         void damage(int d) {
+            if (w != null) { d = w.scaleDmg(d); if (src != null) lastBy = src; }
             hp -= d;
             flash = 5;
         }
@@ -2859,9 +3069,13 @@ final class World {
             pause = BASE_PAUSE;
         }
 
+        World w;
+        Stick lastBy;
+
         void hit(int dmg, float nx, float ny) {
             if (hurtCd > 0) return;
             hurtCd = 8;
+            if (w != null) { dmg = w.scaleDmg(dmg); if (src != null) lastBy = src; }
             hp -= dmg;
             flash = 5;
             sq = -0.4f;

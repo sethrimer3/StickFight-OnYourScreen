@@ -41,7 +41,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
     static final String ACTION_BAT = "com.seth.stickranger.BAT";
     static final String PREFS = "stick", KEY_COUNT = "count", KEY_SPAWN = "spawnMult",
             KEY_RESPAWN = "respawnIdx", KEY_TEAM = "team", KEY_PVP = "pvpPct",
-            KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class";
+            KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class", KEY_LEVELS = "levels";
     static final int PVP_DEFAULT_PCT = 10;
     /** Respawn delay choices in seconds; 0 = never. */
     static final int[] RESPAWN_SECONDS = {0, 3, 5, 10, 20, 30, 60};
@@ -127,6 +127,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.getInt(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.getInt(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
+        world.setLevels(prefs.getInt(KEY_LEVELS, 0) == 1);
         for (int i = 0; i < 4; i++) {
             world.setTeam(i, prefs.getInt(KEY_TEAM + i, Stick.TEAM_YELLOW));
             world.setLoadout(i, prefs.getInt(KEY_MELEE + i, -1), prefs.getInt(KEY_RANGED + i, -1));

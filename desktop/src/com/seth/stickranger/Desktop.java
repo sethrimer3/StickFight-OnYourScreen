@@ -56,7 +56,7 @@ public final class Desktop {
     static final String KEY_COUNT = "count", KEY_SPAWN = "spawnMult", KEY_RESPAWN = "respawnIdx",
             KEY_TEAM = "team", KEY_PVP = "pvpPct", KEY_MELEE = "melee", KEY_RANGED = "ranged",
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
-            KEY_SCREEN = "screen",
+            KEY_SCREEN = "screen", KEY_LEVELS = "levels",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
     static final int MIN_W = 32, MIN_H = 24;          // smallest window world, in game pixels (a stickman is ~17 tall)
@@ -348,6 +348,7 @@ public final class Desktop {
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.get(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.get(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
+        world.setLevels(prefs.get(KEY_LEVELS, 0) == 1);
         for (int i = 0; i < 4; i++) {
             world.setTeam(i, prefs.get(KEY_TEAM + i, Stick.TEAM_YELLOW));
             world.setLoadout(i, prefs.get(KEY_MELEE + i, -1), prefs.get(KEY_RANGED + i, -1));

@@ -55,6 +55,23 @@ final class Stick {
     final int[] ghAge = {99, 99, 99};
     int ghHead = 0;
 
+    // levels (World.levelsOn): kills make his weapons better. Multipliers start at 1.
+    int level = 1, monsterKills = 0, levelFlash = 0;
+    float mMeleeDmg = 1, mMeleeRate = 1, mLen = 1, mHeal = 1, mHealRate = 1;
+    float mRangedDmg = 1, mRangedRate = 1, mProjSpeed = 1, mBendDmg = 1, mBendRate = 1;
+    int extraProj = 0;
+    float accMelee, accRanged, accHeal, accBend;   // fractional extra cooldown ticks from attack speed
+    Stick lastBy;                                  // who hit him last (for kill credit)
+    int lastByClock;
+
+    void resetLevel() {
+        level = 1; monsterKills = 0; levelFlash = 0;
+        mMeleeDmg = mMeleeRate = mLen = mHeal = mHealRate = 1;
+        mRangedDmg = mRangedRate = mProjSpeed = mBendDmg = mBendRate = 1;
+        extraProj = 0;
+        accMelee = accRanged = accHeal = accBend = 0;
+    }
+
     // bending class (overrides both weapons)
     static final int CLASS_NONE = 0, CLASS_WATER = 1, CLASS_EARTH = 2, CLASS_FIRE = 3, CLASS_TECH = 4;
     int cls = CLASS_NONE;

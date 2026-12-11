@@ -731,7 +731,7 @@ final class Bend {
         Plasma p = new Plasma();
         float ca = (float) Math.cos(a), sa = (float) Math.sin(a);
         p.x = b.x[StickBody.HAND_R] + ca * 2; p.y = b.y[StickBody.HAND_R] + sa * 2;
-        float sp = big ? 3.6f : 6f;
+        float sp = (big ? 3.6f : 6f) * s.mProjSpeed;
         if (!big) a += (rnd.nextFloat() - 0.5f) * 0.08f;
         p.vx = (float) Math.cos(a) * sp; p.vy = (float) Math.sin(a) * sp;
         p.big = big;
@@ -800,7 +800,7 @@ final class Bend {
         }
         if (!dealDamage || hit == null) return;
         if (hit instanceof Stick) w.hurtMan((Stick) hit, dx * 0.3f, dy * 0.3f, DMG_LASER, false, true);
-        else if (hit instanceof Slime) { ((Slime) hit).hp -= DMG_LASER; ((Slime) hit).flash = 2; }
+        else if (hit instanceof Slime) { ((Slime) hit).hp -= w.scaleDmg(DMG_LASER); ((Slime) hit).lastBy = World.src; ((Slime) hit).flash = 2; }
         else ((World.Bat) hit).damage(DMG_LASER);
     }
 
@@ -837,6 +837,7 @@ final class Bend {
     private void tickTech() {
         for (int i = plasma.size() - 1; i >= 0; i--) {
             Plasma p = plasma.get(i);
+            World.src = p.owner;
             p.t++;
             boolean hit = false;
             for (int step = 0; step < 2 && !hit; step++) {
@@ -862,6 +863,7 @@ final class Bend {
         }
         for (int i = missiles.size() - 1; i >= 0; i--) {
             Missile m = missiles.get(i);
+            World.src = m.owner;
             m.t++;
             if (m.ref != null && alive(m.ref)) { float[] t = targetOf(m.ref); m.tx = t[0]; m.ty = t[1]; }
             if (m.t > 8) {
@@ -897,6 +899,7 @@ final class Bend {
         }
         for (int i = rings.size() - 1; i >= 0; i--) {
             Ring r = rings.get(i);
+            World.src = r.owner;
             r.t++;
             float rad = r.radius();
             if (r.dmg > 0) {
@@ -1089,7 +1092,7 @@ final class Bend {
         float a = leadAngle(s, hx, hy, 4.6f) + spread;
         IceBolt ib = new IceBolt();
         ib.x = hx + (float) Math.cos(a) * 2; ib.y = hy + (float) Math.sin(a) * 2;
-        ib.vx = (float) Math.cos(a) * 4.6f; ib.vy = (float) Math.sin(a) * 4.6f;
+        ib.vx = (float) Math.cos(a) * 4.6f * s.mProjSpeed; ib.vy = (float) Math.sin(a) * 4.6f * s.mProjSpeed;
         ib.team = s.team;
         ib.life = 60;
         iceBolts.add(ib);
@@ -1153,7 +1156,7 @@ final class Bend {
         Fireball f = new Fireball();
         f.x = s.body.x[hand] + (float) Math.cos(a) * 2;
         f.y = s.body.y[hand] + (float) Math.sin(a) * 2;
-        f.vx = (float) Math.cos(a) * 4.4f; f.vy = (float) Math.sin(a) * 4.4f;
+        f.vx = (float) Math.cos(a) * 4.4f * s.mProjSpeed; f.vy = (float) Math.sin(a) * 4.4f * s.mProjSpeed;
         f.team = s.team;
         f.life = 60;
         fireballs.add(f);
@@ -1330,6 +1333,7 @@ final class Bend {
     private void tickBarriers() {
         for (int i = barriers.size() - 1; i >= 0; i--) {
             Barrier b = barriers.get(i);
+            World.src = b.owner;
             b.t++;
             if (b.t >= b.life || b.hp <= 0) { shatter(b); barriers.remove(i); continue; }
             // a rising attack spike throws slimes standing over it
@@ -1388,7 +1392,10 @@ final class Bend {
                 b.hit.add(s);
                 s.attached = false;
                 m.airborne = StickBody.AIRBORNE_GRACE;
+                Stick was = World.src;
+                World.src = b.owner;                                   // the spike's earthbender gets the credit
                 w.hurtMan(s, upX * 0.5f, upY * 0.5f, DMG_SPIKE, false, true);
+                World.src = was;
             }
         }
     }
@@ -1424,6 +1431,7 @@ final class Bend {
     private void tickLines() {
         for (int i = lines.size() - 1; i >= 0; i--) {
             WaterLine l = lines.get(i);
+            World.src = l.owner;
             l.t++;
             if (l.ref != null && alive(l.ref)) { float[] t = targetOf(l.ref); l.tx = t[0]; l.ty = t[1]; }
             // the head follows a curving path that bends in toward the target
@@ -1483,6 +1491,7 @@ final class Bend {
     private void tickIceBolts() {
         for (int i = iceBolts.size() - 1; i >= 0; i--) {
             IceBolt ib = iceBolts.get(i);
+            World.src = ib.owner;
             boolean hit = false;
             for (int step = 0; step < 2 && !hit; step++) {
                 ib.x += ib.vx * 0.5f; ib.y += ib.vy * 0.5f;
@@ -1507,6 +1516,7 @@ final class Bend {
     private void tickFireballs() {
         for (int i = fireballs.size() - 1; i >= 0; i--) {
             Fireball f = fireballs.get(i);
+            World.src = f.owner;
             boolean hit = false;
             for (int step = 0; step < 2 && !hit; step++) {
                 f.x += f.vx * 0.5f; f.y += f.vy * 0.5f;
@@ -1780,6 +1790,7 @@ final class Bend {
 
     /** A wall rising out of a surface: ice (water) or stone (earth). */
     static final class Barrier {
+        Stick owner = World.src;
         static final int R = 16, STEPS = 5;
         boolean ice, attack, dead;
         int edge, team, t, growT, life;
@@ -1814,6 +1825,7 @@ final class Bend {
     }
 
     static final class WaterLine {
+        Stick owner = World.src;
         static final int N = 18;
         final float[] x = new float[N], y = new float[N], px = new float[N], py = new float[N];
         float sx, sy, tx, ty, curve, gx, gy;
@@ -1822,11 +1834,13 @@ final class Bend {
     }
 
     static final class IceBolt {
+        Stick owner = World.src;
         float x, y, vx, vy;
         int team, life;
     }
 
     static final class Fireball {
+        Stick owner = World.src;
         float x, y, vx, vy;
         int team, life;
     }
@@ -1839,18 +1853,21 @@ final class Bend {
     }
 
     static final class Plasma {
+        Stick owner = World.src;
         float x, y, vx, vy;
         int team, life, t;
         boolean big;
     }
 
     static final class Missile {
+        Stick owner = World.src;
         float x, y, vx, vy, tx, ty;
         int team, life, t;
         Object ref;
     }
 
     static final class Ring {
+        Stick owner = World.src;
         static final int LIFE = 12;
         float x, y, maxR, knock;
         int t, team, dmg;

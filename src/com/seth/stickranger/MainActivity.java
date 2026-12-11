@@ -89,6 +89,8 @@ public class MainActivity extends Activity {
         slider(world, "Stickman vs stickman damage", 1, 20,
                 prefs.getInt(StickService.KEY_PVP, StickService.PVP_DEFAULT_PCT) / 5,
                 v -> v * 5 + "%", v -> prefs.edit().putInt(StickService.KEY_PVP, v * 5).apply());
+        chipRow(world, "Level ups", new String[]{"Off", "On"}, null, prefs.getInt(StickService.KEY_LEVELS, 0),
+                i -> prefs.edit().putInt(StickService.KEY_LEVELS, i).apply());
         root.addView(world);
 
         // ---- stickmen ----
@@ -115,6 +117,7 @@ public class MainActivity extends Activity {
                 + "• Different teams fight each other: ninja leaps, mid-air slashes, flips over incoming shots and combat rolls. Slimes and bats hurt everyone.\n"
                 + "• The staff bonks enemies and heals the most-hurt teammate nearby, plus himself.\n"
                 + "• Benders replace both weapons. Water: tai-chi water whips, ice shards, ice walls. Earth: thrown boulders, sand waves, stalagmites that launch enemies or block shots. Firebender: fireball combos, spinning fire kicks, flame jets, rocket leaps and rare lightning. Tech: arm plasma blaster, charged plasma cannon, homing micro-missiles, sweeping laser, jetpack hover, energy shield, blink teleport and an energy blade.\n"
+                + "• Level ups (if on): every stickman kill, or every second slime or bat, levels him up. His level shows by his health bar, and a random stat of his weapon gets 10% better: damage, attack speed, projectile speed, sword length or healing. One time in ten it's a rare upgrade, like an extra arrow, star, bullet or flame per shot.\n"
                 + "• A fallen stickman breaks apart; when he respawns, light shines down and his pieces fly back together.",
                 14, MUTED));
         root.addView(help);

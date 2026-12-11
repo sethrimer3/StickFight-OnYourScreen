@@ -127,9 +127,11 @@ final class Sand {
         erode();
         for (int i = ctls.size() - 1; i >= 0; i--) {
             Ctl c = ctls.get(i);
+            World.src = c.owner;
             c.tick(this);
             if (c.done) ctls.remove(i);
         }
+        World.src = null;
         stepFree();
     }
 
@@ -581,6 +583,7 @@ final class Sand {
     }
 
     abstract static class Ctl {
+        Stick owner = World.src;                 // the earthbender, for kill credit and level damage
         boolean done;
         int team, edge;
         abstract void tick(Sand s);

@@ -17,6 +17,7 @@ An Android "desktop pet" app (shown as **Stick Ranger** on the phone): soft-body
     - Tech: plasma blaster and cannon, homing micro-missiles, sweeping laser, jetpack hover, energy shield, blink teleport, energy blade.
 - **Acrobatics:** ninja leaps with flips, mid-air attacks, dodge flips, combat rolls and afterimages.
 - **Behaviour:** personalities, gaits (stroll, walk, run, limp), head tracking, breathing, fighting stance, flinches, retreating to healers, kiting, celebrating. Idle life includes waving, stretching, sitting and sleeping.
+- **Level ups (optional, in settings):** every stickman kill, or every second slime or bat, levels a stickman up. His level shows in a pixel font beside his health bar. Each level makes a random stat of his weapon 10% better, choosing only stats that fit it: damage, attack speed, projectile speed, sword length, or healing for the staff. One time in ten it's a rare upgrade instead: an extra arrow, star, bullet or flame per shot, or a 25% jump for melee and benders. Stats are capped (damage at 3×) so nobody becomes unbeatable. Turning it off resets everyone.
 - **Death and respawn:** the body breaks into its bones. On respawn, god rays shine down and the bones fly back together. Respawn timing is configurable, or off.
 - **Enemies:** green slimes (from StickBladeRPG) and pixel bats.
 
@@ -56,7 +57,7 @@ desktop/build.sh package    # -> desktop/build/app/StickRanger/ (portable, with 
 
 ```
 tools/sim/run.sh 20 tafW 0123    # 20 s; classes tech/water/fire/weapons; teams 0,1,2,3 -> tools/sim/out/*.png
-tools/sim/run.sh smoke           # the CI physics checks (battles, plus live resizing down to the window minimum)
+tools/sim/run.sh smoke           # the CI checks: battles, live resizing down to the window minimum, level ups
 ```
 
 ## Layout

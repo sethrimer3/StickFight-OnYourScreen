@@ -114,6 +114,10 @@ final class DesktopSettings {
                 v -> set(Desktop.KEY_RESPAWN, v));
         slider(world, 3, "Stickman vs stickman damage", 1, 20, prefs.get(Desktop.KEY_PVP, Desktop.PVP_DEFAULT_PCT) / 5,
                 v -> v * 5 + "%", v -> set(Desktop.KEY_PVP, v * 5));
+        JCheckBox levels = new JCheckBox("Level ups: kills make them stronger (level shown by the health bar)",
+                prefs.get(Desktop.KEY_LEVELS, 0) != 0);
+        levels.addActionListener(e -> set(Desktop.KEY_LEVELS, levels.isSelected() ? 1 : 0));
+        world.add(levels, full(4));
         add(root, world);
 
         // ---- stickmen ----
@@ -160,6 +164,9 @@ final class DesktopSettings {
                 + "• Drag a stickman to move him; fling him and he falls. Set him down by an edge and he holds on. "
                 + "Click one to make him hop and turn.\n"
                 + "• Different teams fight each other. Slimes and bats hurt everyone.\n"
+                + "• Level ups (if on): every stickman kill, or every second slime or bat, is a level. A random stat of his "
+                + "weapon gets 10% better (damage, attack speed, projectile speed, sword length, healing); one time in ten "
+                + "it's a rare upgrade, like an extra arrow, star, bullet or flame per shot.\n"
                 + "• Benders replace both weapons: water whips and ice, boulders and sand waves, fireballs and "
                 + "lightning, or plasma, missiles, lasers and a jetpack.\n"
                 + "• Settings live in your own profile (%APPDATA%\\StickRanger), so no admin rights are needed.");
