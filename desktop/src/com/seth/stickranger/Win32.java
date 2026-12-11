@@ -67,6 +67,8 @@ final class Win32 {
         float x, y;
         int buttons;
         boolean dUp, dDown, dLeft, dRight;
+        /** Every axis, -1..1 (y axes down +). XInput: LX, LY, RX, RY, LT, RT. Other pads: X, Y, Z, R, U, V. */
+        final float[] axes = new float[6];
     }
 
     // XInput button bits
@@ -85,6 +87,12 @@ final class Win32 {
             p.y = -xs.get(ValueLayout.JAVA_SHORT, 10) / 32768f;      // XInput's up is +; ours is down
             p.dUp = (p.buttons & XI_UP) != 0; p.dDown = (p.buttons & XI_DOWN) != 0;
             p.dLeft = (p.buttons & XI_LEFT) != 0; p.dRight = (p.buttons & XI_RIGHT) != 0;
+            p.axes[0] = p.x;
+            p.axes[1] = p.y;
+            p.axes[2] = xs.get(ValueLayout.JAVA_SHORT, 12) / 32768f;
+            p.axes[3] = -xs.get(ValueLayout.JAVA_SHORT, 14) / 32768f;
+            p.axes[4] = (xs.get(ValueLayout.JAVA_BYTE, 6) & 0xFF) / 255f;
+            p.axes[5] = (xs.get(ValueLayout.JAVA_BYTE, 7) & 0xFF) / 255f;
             return p;
         } catch (Throwable t) {
             return null;
@@ -103,6 +111,7 @@ final class Win32 {
             p.x = (js.get(ValueLayout.JAVA_INT, 8) - 32767) / 32768f;
             p.y = (js.get(ValueLayout.JAVA_INT, 12) - 32767) / 32768f;
             p.buttons = js.get(ValueLayout.JAVA_INT, 32);
+            for (int a = 0; a < 6; a++) p.axes[a] = (js.get(ValueLayout.JAVA_INT, 8 + a * 4) - 32767) / 32768f;
             int pov = js.get(ValueLayout.JAVA_INT, 40);
             if (pov >= 0 && pov < 36000) {             // the hat / d-pad, in hundredths of a degree
                 p.dUp = pov >= 31500 || pov <= 4500;

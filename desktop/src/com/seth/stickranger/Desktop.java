@@ -503,76 +503,57 @@ public final class Desktop {
         return prefs.get(KEY_PSTICK + p, p == 0 ? old : -1);
     }
 
-    /** Every player's device, read into the stickman he plays. */
+    /** Every player's device, read through his bindings into the stickman he plays. */
     private void readKeys() {
         for (int p = 0; p < PLAYERS; p++) {
             int dev = playerDevice(p), slot = playerStick(p);
             if (dev == DEV_NONE || slot < 0) continue;
             Stick st = world.manInSlot(slot);
             if (st == null) continue;
+            int kind = DesktopInput.kindOf(dev), layout = prefs.get(KEY_PLAYOUT + p, 0);
+            Win32.Pad pad = DesktopInput.isKeyboard(kind) ? null : DesktopInput.Listener.pad(dev);
+            float[] v = new float[DesktopInput.ACTIONS.length];
+            for (int a = 0; a < v.length; a++)
+                v[a] = DesktopInput.strength(DesktopInput.binding(prefs, p, kind, layout, a), pad, keySource);
+            float dz = 0.45f;
+            st.inLeft = v[DesktopInput.LEFT] > dz;
+            st.inRight = v[DesktopInput.RIGHT] > dz;
+            st.inUp = v[DesktopInput.UP] > dz;
+            st.inDown = v[DesktopInput.DOWN] > dz;
+            st.inJump = v[DesktopInput.JUMP] > dz;
+            st.inAttack = v[DesktopInput.ATTACK] > dz;
+            st.inSpecial = v[DesktopInput.SPECIAL] > dz;
+            // the second stick (or aim keys): every attack goes the way it points, with a faint aiming line
+            float axv = v[DesktopInput.AIM_RIGHT] - v[DesktopInput.AIM_LEFT], ayv = v[DesktopInput.AIM_DOWN] - v[DesktopInput.AIM_UP];
             st.aimSet = false;
-            st.inJump = false;
-            if (dev == DEV_KB1) {
-                // WASD, J attack, K special, space jump; in window mode the mouse aims, left click attacks, right click special
-                st.inLeft = key(VK_A, java.awt.event.KeyEvent.VK_A);
-                st.inRight = key(VK_D, java.awt.event.KeyEvent.VK_D);
-                st.inUp = key(VK_W, java.awt.event.KeyEvent.VK_W);
-                st.inDown = key(VK_S, java.awt.event.KeyEvent.VK_S);
-                st.inAttack = key(VK_J, java.awt.event.KeyEvent.VK_J);
-                st.inSpecial = key(VK_K, java.awt.event.KeyEvent.VK_K);
-                st.inJump = key(VK_SPACE, java.awt.event.KeyEvent.VK_SPACE);
-                if (windowed && canvas.isShowing()) {
-                    PointerInfo pi = MouseInfo.getPointerInfo();
-                    if (pi != null) {
-                        Point c = canvas.getLocationOnScreen(), m = pi.getLocation();
-                        if (m.x >= c.x && m.y >= c.y && m.x < c.x + canvas.getWidth() && m.y < c.y + canvas.getHeight()) {
-                            st.aimSet = true;
-                            st.aimX = (m.x - c.x - offX) / (float) P;
-                            st.aimY = (m.y - c.y - offY) / (float) P;
-                            if (dragIdx < 0) {
-                                st.inAttack |= key(VK_LBUTTON, -1) || mouseHeld[0];
-                                st.inSpecial |= key(VK_RBUTTON, -1) || mouseHeld[1];
-                            }
+            st.aimLine = false;
+            if (Math.hypot(axv, ayv) > 0.35f) {
+                st.aimSet = true;
+                st.aimLine = true;
+                st.aimX = st.neckX() + axv * 60;
+                st.aimY = st.neckY() + ayv * 60;
+            } else if (kind == DesktopInput.KIND_KB1 && windowed && canvas.isShowing()) {
+                // keyboard & mouse in window mode: the mouse aims; left click attacks, right click is the special
+                PointerInfo pi = MouseInfo.getPointerInfo();
+                if (pi != null) {
+                    Point c = canvas.getLocationOnScreen(), m = pi.getLocation();
+                    if (m.x >= c.x && m.y >= c.y && m.x < c.x + canvas.getWidth() && m.y < c.y + canvas.getHeight()) {
+                        st.aimSet = true;
+                        st.aimLine = true;
+                        st.aimX = (m.x - c.x - offX) / (float) P;
+                        st.aimY = (m.y - c.y - offY) / (float) P;
+                        if (dragIdx < 0) {
+                            st.inAttack |= key(VK_LBUTTON, -1) || mouseHeld[0];
+                            st.inSpecial |= key(VK_RBUTTON, -1) || mouseHeld[1];
                         }
                     }
-                }
-            } else if (dev == DEV_KB2) {
-                // the arrow keys, period attack, slash special, right shift jump
-                st.inLeft = key(VK_LEFT, java.awt.event.KeyEvent.VK_LEFT);
-                st.inRight = key(VK_RIGHT, java.awt.event.KeyEvent.VK_RIGHT);
-                st.inUp = key(VK_UP, java.awt.event.KeyEvent.VK_UP);
-                st.inDown = key(VK_DOWN, java.awt.event.KeyEvent.VK_DOWN);
-                st.inAttack = key(VK_PERIOD, java.awt.event.KeyEvent.VK_PERIOD);
-                st.inSpecial = key(VK_SLASH, java.awt.event.KeyEvent.VK_SLASH);
-                st.inJump = key(VK_RSHIFT, -1);
-            } else {
-                Win32.Pad pad = dev >= DEV_PAD ? Win32.joystick(dev - DEV_PAD) : Win32.xinput(dev - DEV_XBOX);
-                if (pad == null) { st.inLeft = st.inRight = st.inUp = st.inDown = st.inAttack = st.inSpecial = false; continue; }
-                float dz = 0.45f;
-                st.inLeft = pad.x < -dz || pad.dLeft;
-                st.inRight = pad.x > dz || pad.dRight;
-                st.inUp = pad.y < -dz || pad.dUp;
-                st.inDown = pad.y > dz || pad.dDown;
-                int b = pad.buttons;
-                if (dev < DEV_PAD) {
-                    // Xbox: A jump, X / RB attack, B / Y special, LB jump
-                    st.inJump = (b & (Win32.XI_A | Win32.XI_LB)) != 0;
-                    st.inAttack = (b & (Win32.XI_X | Win32.XI_RB)) != 0;
-                    st.inSpecial = (b & (Win32.XI_B | Win32.XI_Y)) != 0;
-                } else if (prefs.get(KEY_PLAYOUT + p, 0) == 1) {
-                    // PlayStation (as Windows numbers them: square 1, cross 2, circle 3, triangle 4; L1 5, R1 6)
-                    st.inAttack = (b & (1 | 32)) != 0;
-                    st.inJump = (b & (2 | 16)) != 0;
-                    st.inSpecial = (b & (4 | 8)) != 0;
-                } else {
-                    // Xbox-style button order: 1 A jump, 2 B special, 3 X attack, 4 Y special, 5 LB jump, 6 RB attack
-                    st.inJump = (b & (1 | 16)) != 0;
-                    st.inSpecial = (b & (2 | 8)) != 0;
-                    st.inAttack = (b & (4 | 32)) != 0;
                 }
             }
         }
     }
+
+    /** Keys as Windows sees them (or as Swing heard them, off Windows). */
+    final DesktopInput.KeySource keySource = vk -> Win32.ok ? Win32.keyDown(vk) : held.contains(vk);
 
     /** Mouse buttons as Swing heard them, for when Windows' key state isn't available. */
     final boolean[] mouseHeld = new boolean[2];
@@ -888,6 +869,11 @@ public final class Desktop {
         }
 
         String getStr(String k, String def) { return p.getProperty(k, def); }
+
+        void remove(String k) {
+            p.remove(k);
+            save();
+        }
 
         void putStr(String k, String v) {
             p.setProperty(k, v);

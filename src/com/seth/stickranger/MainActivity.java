@@ -158,7 +158,34 @@ public class MainActivity extends Activity {
         scroll.setBackgroundColor(BG);
         scroll.setFillViewport(true);
         scroll.addView(root);
-        setContentView(scroll);
+
+        // ---- Settings / Stats tabs ----
+        stats = new PhoneStats(this);
+        ScrollView statsScroll = new ScrollView(this);
+        statsScroll.setBackgroundColor(BG);
+        statsScroll.setFillViewport(true);
+        statsScroll.addView(stats.root);
+        statsScroll.setVisibility(View.GONE);
+        settingsPage = scroll;
+        statsPage = statsScroll;
+        LinearLayout tabs = row();
+        tabs.setPadding(px(16), px(14), px(16), px(4));
+        tabSettings = button("Settings", true);
+        tabStats = button("Stats", false);
+        tabSettings.setOnClickListener(v -> showStats(false));
+        tabStats.setOnClickListener(v -> showStats(true));
+        tabs.addView(tabSettings, weighted(px(8)));
+        tabs.addView(tabStats, weighted(0));
+        android.widget.FrameLayout pages = new android.widget.FrameLayout(this);
+        pages.addView(scroll);
+        pages.addView(statsScroll);
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(BG);
+        outer.addView(tabs);
+        outer.addView(pages, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(outer);
+        showStats(false);
 
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -240,7 +267,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void sendAction(String action) {
+    void sendAction(String action) {
         if (Settings.canDrawOverlays(this)) {
             startForegroundService(new Intent(this, StickService.class).setAction(action));
         } else {
@@ -248,9 +275,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    private PhoneStats stats;
+    private View settingsPage, statsPage;
+    private TextView tabSettings, tabStats;
+    private boolean statsTab;
+
+    /** Switch between the Settings and Stats tabs. */
+    private void showStats(boolean on) {
+        statsTab = on;
+        settingsPage.setVisibility(on ? View.GONE : View.VISIBLE);
+        statsPage.setVisibility(on ? View.VISIBLE : View.GONE);
+        tabSettings.setAlpha(on ? 0.5f : 1f);
+        tabStats.setAlpha(on ? 1f : 0.5f);
+        stats.setShowing(on);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (stats != null) stats.setShowing(false);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (stats != null && statsTab) stats.setShowing(true);
         if (wantStart && Settings.canDrawOverlays(this)) {
             wantStart = false;
             startStickmen();
@@ -261,9 +310,10 @@ public class MainActivity extends Activity {
     interface IntCb { void on(int v); }
     interface Fmt { String of(int v); }
 
-    private int px(float d) { return Math.round(d * dp); }
+    int px(float d) { return Math.round(d * dp); }
+    float dp() { return dp; }
 
-    private TextView text(String s, float sp, int color) {
+    TextView text(String s, float sp, int color) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(sp);
@@ -272,32 +322,32 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private View space(int h) {
+    View space(int h) {
         View v = new View(this);
         v.setLayoutParams(new LinearLayout.LayoutParams(1, px(h)));
         return v;
     }
 
-    private LinearLayout row() {
+    LinearLayout row() {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         return r;
     }
 
-    private LinearLayout.LayoutParams weighted(int rightMargin) {
+    LinearLayout.LayoutParams weighted(int rightMargin) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lp.rightMargin = rightMargin;
         return lp;
     }
 
-    private GradientDrawable rounded(int color, float radiusDp) {
+    GradientDrawable rounded(int color, float radiusDp) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(px(radiusDp));
         return g;
     }
 
-    private LinearLayout card(String header) {
+    LinearLayout card(String header) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setBackground(rounded(CARD, 16));
@@ -316,7 +366,7 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private TextView button(String label, boolean primary) {
+    TextView button(String label, boolean primary) {
         TextView t = text(label, 16, primary ? ACCENT_TEXT : TEXT);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setGravity(Gravity.CENTER);

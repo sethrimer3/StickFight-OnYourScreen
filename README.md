@@ -45,13 +45,17 @@ Or put them **in a window** instead: an ordinary window with a black background 
 
 **Players and controllers (Controls tab):** up to four players, each with a device and the stickman he plays: keyboard & mouse (WASD, J, K, space; the mouse aims in window mode), a second keyboard set (arrows, period, slash, right shift), up to four Xbox controllers (USB or Bluetooth, through XInput) and up to eight other game controllers (PlayStation and generic pads, through Windows' joystick API, with a PlayStation button layout option). Nothing to install.
 
+**Custom controls:** "Customize controls..." on each player rebinds every action (move, jump, attack, special and the four aim directions) to any key, button, stick direction, trigger or d-pad direction, with Set, Add (a second key for the same action) and Clear, and Reset to defaults. Bindings are kept per player and per kind of device.
+
+**Aiming:** the second stick (by default the right stick; or the mouse in window mode, or any aim keys you bind) aims every attack, with a faint dotted aiming line: swords and fists swing that way, arrows, stars, bullets, flames and bending moves go that way. (Things that don't point anywhere, like the tech's shield or the fire nova, aren't affected.)
+
 **Playing:** W/A/S/D (or the arrow keys) walk him along his wall; the key pointing away from his wall jumps, and pressing it again in the air double-jumps. J attacks (a swing or punch the way you're holding), K is the special: hold it to keep firing his ranged weapon, or for benders a move picked by the direction you hold (neutral, sideways, up or down, Smash-style). On the desktop overlay the keys work whatever window you're in, so untick it to type normally.
 
 **Active and Reset round:** tick "Active" on each stickman you want out. Reset round puts everyone back on their feet and wipes levels, stats and the screen.
 
 **Settings tabs:** Screen (where they live, which sides, time speed, this computer), Stickmen, Enemies, Controls, Stats and Help.
 
-**Stats tab:** a live table of every stickman (level, kills, deaths, K/D, enemies killed, damage dealt and taken), and sections that open and close: damage and level graphs over the last ten minutes, kills and deaths as bars, a donut of who's dealt the damage, and each stickman's level-up boons.
+**Stats tab (phone and desktop):** a live table of every stickman (level, kills, deaths, K/D, enemies killed, damage dealt and taken), and sections that open and close: damage and level graphs over the last ten minutes, kills and deaths as bars, a donut of who's dealt the damage, and each stickman's level-up boons.
 
 **Dark mode** is on by default (Settings > This computer).
 

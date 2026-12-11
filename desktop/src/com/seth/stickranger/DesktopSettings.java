@@ -241,7 +241,13 @@ final class DesktopSettings {
             line.add(dev, cell(1, 0, 1));
             line.add(new JLabel("plays"), cell(2, 0, 0));
             line.add(who, cell(3, 0, 0));
-            line.add(layout, cell(1, 1, 1));
+            JButton custom = new JButton("Customize controls...");
+            custom.addActionListener(e -> openBindings(player));
+            JPanel under = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            under.add(custom);
+            under.add(Box.createHorizontalStrut(8));
+            under.add(layout);
+            line.add(under, cell(1, 1, 1));
             line.add(status, cell(3, 1, 0));
             line.setBorder(BorderFactory.createEmptyBorder(6, 0, 4, 0));
             players.add(line, full(1 + pl));
@@ -261,6 +267,8 @@ final class DesktopSettings {
                 + "• Special: K, slash, B or circle (or right click in a window): hold it to keep firing his ranged weapon. "
                 + "Benders pick a move by the direction held: neutral, sideways, up or down, Smash-style.\n"
                 + "• A tech's rocket boots: hold up (or jump) to keep thrusting until the fuel gauge runs out.\n"
+                + "• Aim: the second stick (or the mouse in window mode) aims every attack, with a faint aiming line: swings, punches, "
+                + "shots and bending moves go that way. Customize controls lets you rebind every action.\n"
                 + "• Keyboard & mouse: in window mode the mouse aims. Keyboards work whatever window you're in, so set a "
                 + "keyboard player to Nobody when you want to type.\n"
                 + "• Xbox controllers (USB or Bluetooth) show up as Xbox controller 1 to 4. Other game controllers "
@@ -315,6 +323,93 @@ final class DesktopSettings {
         refreshStatus();
         frame.setSize(680, 820);
         frame.setLocationRelativeTo(null);
+    }
+
+    // ---------- custom controls ----------
+    /** A window listing every action for player p's device: what's bound, and Set / Add / Clear. */
+    private void openBindings(int player) {
+        int dev = d.playerDevice(player);
+        if (dev == Desktop.DEV_NONE) {
+            javax.swing.JOptionPane.showMessageDialog(frame, "Pick a keyboard or controller for Player " + (player + 1) + " first.");
+            return;
+        }
+        final int kind = DesktopInput.kindOf(dev), layout = prefs.get(Desktop.KEY_PLAYOUT + player, 0);
+        javax.swing.JDialog dlg = new javax.swing.JDialog(frame, "Player " + (player + 1) + " controls: "
+                + Desktop.deviceNames()[Desktop.deviceIndex(dev)], false);
+        JPanel body = new JPanel(new GridBagLayout());
+        body.setBorder(BorderFactory.createEmptyBorder(12, 14, 8, 14));
+        final JLabel[] shown = new JLabel[DesktopInput.ACTIONS.length];
+        final Timer[] listening = new Timer[1];
+        Runnable refresh = () -> {
+            for (int a = 0; a < shown.length; a++)
+                shown[a].setText(DesktopInput.describe(DesktopInput.binding(prefs, player, kind, layout, a), kind));
+        };
+        for (int a = 0; a < DesktopInput.ACTIONS.length; a++) {
+            final int action = a;
+            JLabel name = new JLabel(DesktopInput.ACTIONS[a]);
+            name.setFont(name.getFont().deriveFont(java.awt.Font.BOLD));
+            shown[a] = new JLabel();
+            shown[a].setPreferredSize(new Dimension(260, 24));
+            JButton set = new JButton("Set"), add = new JButton("Add"), clear = new JButton("Clear");
+            set.setToolTipText("Press a key or button to use instead (Esc cancels)");
+            add.setToolTipText("Press another key or button that does this too (Esc cancels)");
+            set.addActionListener(e -> listen(dev, player, kind, layout, action, false, shown[action], listening, refresh));
+            add.addActionListener(e -> listen(dev, player, kind, layout, action, true, shown[action], listening, refresh));
+            clear.addActionListener(e -> { DesktopInput.setBinding(prefs, player, kind, action, new int[0]); refresh.run(); });
+            body.add(name, cell(0, a, 0));
+            body.add(shown[a], cell(1, a, 1));
+            body.add(set, cell(2, a, 0));
+            body.add(add, cell(3, a, 0));
+            body.add(clear, cell(4, a, 0));
+        }
+        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 8));
+        JLabel note = new JLabel(DesktopInput.isKeyboard(kind)
+                ? "<html>Keys work whatever window you're in. In window mode the mouse aims too.</html>"
+                : "<html>Bind the aim actions to your second stick to aim every attack with it.</html>");
+        note.setForeground(java.awt.Color.GRAY);
+        JButton reset = new JButton("Reset to defaults");
+        reset.addActionListener(e -> { DesktopInput.resetBindings(prefs, player, kind); refresh.run(); });
+        JButton done = new JButton("Done");
+        done.addActionListener(e -> { if (listening[0] != null) listening[0].stop(); dlg.dispose(); });
+        bottom.add(note);
+        bottom.add(reset);
+        bottom.add(done);
+        refresh.run();
+        dlg.getContentPane().add(body, BorderLayout.CENTER);
+        dlg.getContentPane().add(bottom, BorderLayout.SOUTH);
+        dlg.pack();
+        dlg.setLocationRelativeTo(frame);
+        dlg.setVisible(true);
+    }
+
+    /** Wait (up to 6 s) for the next key or button on that device, then bind it (or add it). Esc cancels. */
+    private void listen(int dev, int player, int kind, int layout, int action, boolean add, JLabel label, Timer[] current, Runnable refresh) {
+        if (current[0] != null) current[0].stop();
+        label.setText("Press a key or button...  (Esc cancels)");
+        final DesktopInput.Listener l = new DesktopInput.Listener(dev, d.keySource);
+        final long until = System.currentTimeMillis() + 6000;
+        final Timer[] self = new Timer[1];
+        self[0] = new Timer(25, e -> {
+            boolean esc = d.keySource.down(0x1B);
+            int code = esc ? 0 : l.poll(d.keySource);
+            if (esc || code != 0 || System.currentTimeMillis() > until) {
+                self[0].stop();
+                if (code != 0) {
+                    int[] old = DesktopInput.binding(prefs, player, kind, layout, action);
+                    int[] now;
+                    if (add) {
+                        boolean have = false;
+                        for (int c : old) have |= c == code;
+                        now = have ? old : java.util.Arrays.copyOf(old, old.length + 1);
+                        if (!have) now[old.length] = code;
+                    } else now = new int[]{code};
+                    DesktopInput.setBinding(prefs, player, kind, action, now);
+                }
+                refresh.run();
+            }
+        });
+        current[0] = self[0];
+        self[0].start();
     }
 
     private final ArrayList<JLabel> statusLabels = new ArrayList<>();

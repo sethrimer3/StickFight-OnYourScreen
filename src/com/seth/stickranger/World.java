@@ -1996,7 +1996,7 @@ final class World {
     boolean playerControl(Stick s, boolean upright, boolean legsOut, Stick foe) {
         StickBody b = s.body;
         float ix = (s.inRight ? 1 : 0) - (s.inLeft ? 1 : 0), iy = (s.inDown ? 1 : 0) - (s.inUp ? 1 : 0);
-        int e = s.attached ? s.edge : BOTTOM;
+        int e = s.edge;                 // in the air too: "up" is away from the last surface he stood on (his gravity)
         float upX = -D[e][0], upY = -D[e][1], tx = T[e][0], ty = T[e][1];
         float along = ix * tx + iy * ty, away = ix * upX + iy * upY;
         boolean awayNow = away > 0.5f, jump = (awayNow && !s.prevAway) || (s.inJump && !s.prevJump);
@@ -2077,6 +2077,7 @@ final class World {
 
     /** What a bender's move should go for: the nearest enemy roughly the way he's aiming, or a spot that way. */
     Object playerTarget(Stick s, float ax, float ay, float nx, float ny) {
+        if (s.aimSet) return new float[]{clampF(nx + ax * 50, minC, maxX), clampF(ny + ay * 50, minC, maxY), 0, 0};
         Object best = null;
         float bd = 170;
         for (Stick o : men) {
@@ -3158,6 +3159,15 @@ final class World {
         }
         drawHead(cxh, cyh, head);
         if (stun) drawStuns(s);
+        if (s.controlled && s.aimLine && s.aimSet) {
+            // a faint dotted aiming line from his shoulders the way he's aiming
+            float ox = x[StickBody.NECK], oy = y[StickBody.NECK];
+            float ax = s.aimX - ox, ay = s.aimY - oy, al = (float) Math.hypot(ax, ay);
+            if (al > 1) {
+                ax /= al; ay /= al;
+                for (int k = 3; k < 26; k += 2) blend(Math.round(ox + ax * k), Math.round(oy + ay * k), ((90 - k * 2) << 24) | 0xFFFFFF);
+            }
+        }
         if (s.controlled && s.cls == Stick.CLASS_TECH && s.fuel < Stick.FUEL_MAX) {
             // the rocket boots' fuel, a little cyan gauge over his head
             float upX = s.attached ? -D[s.edge][0] : 0, upY = s.attached ? -D[s.edge][1] : -1;

@@ -98,7 +98,8 @@ final class Stick {
     boolean controlled;
     boolean inLeft, inRight, inUp, inDown, inAttack, inSpecial, inJump;
     boolean prevAway, prevAttack, prevSpecial, prevJump, usedDoubleJump;
-    boolean aimSet;              // aiming at a point (the mouse) rather than the way he's held
+    boolean aimSet;              // aiming at a point (the mouse, or the second stick) rather than the way he's held
+    boolean aimLine;             // ...and show a faint line that way
     float aimX, aimY;
     int playerCdJ, playerCdK;
     float playerTX, playerTY;

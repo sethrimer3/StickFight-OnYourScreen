@@ -63,6 +63,10 @@ public class StickService extends Service implements SensorEventListener, Choreo
     private SharedPreferences.OnSharedPreferenceChangeListener prefListener;
 
     private final World world = new World();
+    /** The running overlay, for the settings screen's Stats tab (same process, same main thread). */
+    static StickService running;
+
+    World world() { return world; }
     private int P;                 // screen pixels per game pixel
     private int sw, sh, offX, offY;
     private Bitmap bitmap;
@@ -148,6 +152,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
     }
 
     private void createOverlay() {
+        running = this;
         winCtx = this;
         DisplayManager dm = getSystemService(DisplayManager.class);
         display = dm.getDisplay(Display.DEFAULT_DISPLAY);
@@ -239,6 +244,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
 
     @Override
     public void onDestroy() {
+        if (running == this) running = null;
         Choreographer.getInstance().removeFrameCallback(this);
         if (sm != null) sm.unregisterListener(this);
         if (prefs != null) prefs.unregisterOnSharedPreferenceChangeListener(prefListener);

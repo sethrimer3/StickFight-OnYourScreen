@@ -124,6 +124,61 @@ public class PlayerTest {
         wa.resetRound();
         for (Stick s : wa.men) if (s.level != 1 || s.kills != 0 || s.dmgDealt != 0 || s.dead || s.hp < Stick.MAX_HP) throw new AssertionError("reset round left something");
         if (!wa.slimes.isEmpty() || !wa.bats.isEmpty()) throw new AssertionError("reset round left enemies");
+        // aiming (second stick / mouse): swings and shots go the way it points
+        World wm = world(Stick.CLASS_NONE, Stick.MELEE_SWORD, Stick.RANGED_BOW);
+        Stick am = wm.men.get(0);
+        wm.spawnMan(am, wm.gw / 2f, wm.maxY, World.BOTTOM);
+        for (int t = 0; t < 20; t++) wm.tick();
+        am.aimSet = true;
+        am.aimX = am.neckX() - 40; am.aimY = am.neckY() - 40;        // up and to the left
+        am.inAttack = true;
+        wm.tick();
+        am.inAttack = false;
+        float mid = (am.swingA0 + am.swingA1) / 2;
+        if (Math.cos(mid) > -0.3f || Math.sin(mid) > -0.3f) throw new AssertionError("swing not aimed up-left: " + mid);
+        for (int t = 0; t < 40; t++) { am.aimX = am.neckX() - 40; am.aimY = am.neckY() - 40; wm.tick(); }
+        java.util.Set<Object> seen2 = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>());
+        for (Object o : wm.arrows) seen2.add(o);
+        am.inSpecial = true;
+        float sumVx = 0, sumVy = 0;
+        for (int t = 0; t < 120; t++) {
+            am.aimX = am.neckX() - 40; am.aimY = am.neckY() - 40;
+            wm.tick();
+            for (World.Arrow ar : wm.arrows) if (seen2.add(ar)) { sumVx += ar.vx; sumVy += ar.vy; }
+        }
+        am.inSpecial = false;
+        if (!(sumVx < 0 && sumVy < 0)) throw new AssertionError("arrows not aimed up-left: " + sumVx + "," + sumVy);
+        // a bender's shots too
+        World wf2 = world(Stick.CLASS_FIRE, -1, -1);
+        Stick fb = wf2.men.get(0);
+        wf2.spawnMan(fb, wf2.gw / 2f, wf2.maxY, World.BOTTOM);
+        for (int t = 0; t < 20; t++) wf2.tick();
+        fb.aimSet = true;
+        fb.inAttack = true;
+        float fvx = 0, fvy = 0;
+        for (int t = 0; t < 30; t++) {
+            fb.aimX = fb.neckX() + 40; fb.aimY = fb.neckY() - 40;       // up and to the right
+            wf2.tick();
+            fb.inAttack = false;
+            for (Bend.Fireball f : wf2.bend.fireballs) { fvx += f.vx; fvy += f.vy; }
+        }
+        if (!(fvx > 0 && fvy < 0)) throw new AssertionError("fireballs not aimed up-right: " + fvx + "," + fvy);
+        // jumps and rocket boots push away from the wall he last stood on, even in mid-air
+        for (int edge : new int[]{World.RIGHT, World.LEFT, World.TOP}) for (int cls : new int[]{Stick.CLASS_NONE, Stick.CLASS_TECH}) {
+            World wj = world(cls, -1, -1);
+            Stick j = wj.men.get(0);
+            float[] pt = wj.pointOnEdge(edge, 0.5f);
+            wj.spawnMan(j, pt[0], pt[1], edge);
+            for (int t = 0; t < 30; t++) wj.tick();
+            j.inJump = true; wj.tick(); j.inJump = false;
+            for (int t = 0; t < 8; t++) wj.tick();
+            float x1 = j.waistX(), y1 = j.waistY();
+            j.inJump = true;
+            for (int t = 0; t < 12; t++) wj.tick();
+            j.inJump = false;
+            float away = (j.waistX() - x1) * -World.D[edge][0] + (j.waistY() - y1) * -World.D[edge][1];
+            if (away < 5) throw new AssertionError("second jump/thrust not away from wall " + edge + " (class " + cls + "): " + away);
+        }
         System.out.println("player test ok: walked " + Math.round(p.waistX() - x0) + " px, fists and kicks dealt " + Math.round(dealt)
                 + ", rocket boots rose " + Math.round(y0 - top) + " px");
     }
