@@ -125,6 +125,11 @@ final class World {
     int terrainMode = Terrain.SOME;
     boolean terrainTough = false;
     long terrainSeed = new java.util.Random().nextLong();
+    float terrainDrift = 1;  // how fast floating islands drift (0: they stay put)
+    int grabSize = 6;        // radius (game px) of the circle of terrain the mouse or a finger picks up; 0: off
+    int springTimer = 50 * 20;
+    float hoverX, hoverY;    // where the mouse is, for the grab circle (desktop)
+    boolean hoverOn;
     private int terrainW = -1, terrainH = -1;    // game speed, 0..1: the host feeds ticks this much slower and draws in between
     final boolean[] slotActive = {true, false, false, false};   // which of the four stickmen are out
     int respawnTicks = 250;  // 0 = no respawning
@@ -332,6 +337,11 @@ final class World {
         src = null;
         fluid.tick();
         src = null;
+        // now and then a spring opens in a cliff and pours a waterfall
+        if (terrainMode != Terrain.NONE && sand.terrainCount > 0 && --springTimer <= 0) {
+            springTimer = 50 * (25 + rnd.nextInt(45));
+            if (fluid.springs.size() < (terrainMode == Terrain.LOTS ? 2 : 1)) fluid.openSpring();
+        }
 
         for (int i = slimes.size() - 1; i >= 0; i--) {
             Slime sl = slimes.get(i);
@@ -2325,6 +2335,71 @@ final class World {
         }
     }
 
+    /** A floating island moved (dx, dy): whoever's standing on it goes with it. */
+    void carry(int isleId, int dx, int dy) {
+        for (Stick s : men) {
+            if (s.dead || s.body.dragJoint >= 0) continue;
+            StickBody b = s.body;
+            boolean on = false;
+            float ddx = D[s.edge][0], ddy = D[s.edge][1];
+            for (int j = 0; j < StickBody.N && !on; j++)
+                for (int k = 1; k <= 2 && !on; k++) {
+                    int i = sand.idx(b.x[j] + ddx * k, b.y[j] + ddy * k);
+                    on = i >= 0 && sand.cell[i] == Sand.TERRAIN && sand.isle[i] == isleId;
+                }
+            if (!on) continue;
+            for (int j = 0; j < StickBody.N; j++) { b.x[j] += dx; b.y[j] += dy; b.px[j] += dx; b.py[j] += dy; }
+        }
+        for (Slime sl : slimes) {
+            if (sl instanceof Armadillo) continue;
+            int i = sl.grounded ? sand.idx(sl.x + D[sl.floor][0], sl.y + D[sl.floor][1]) : -1;
+            if (i >= 0 && sand.cell[i] == Sand.TERRAIN && sand.isle[i] == isleId) { sl.x += dx; sl.y += dy; continue; }
+            // in its way: shoved aside, and knocked off its feet
+            int a = sand.idx(sl.x - dx, sl.y - dy), c = sand.idx(sl.cx() - dx, sl.cy() - dy);
+            if ((a >= 0 && sand.cell[a] == Sand.TERRAIN && sand.isle[a] == isleId) || (c >= 0 && sand.cell[c] == Sand.TERRAIN && sand.isle[c] == isleId)) {
+                sl.x += dx; sl.y += dy;
+                sl.grounded = false;
+                sl.hopWind = 0;
+            }
+        }
+        for (Bat b : bats) {                                        // a bat in its way is nudged along
+            int i = sand.idx(b.x - dx, b.y - dy);
+            if (i >= 0 && sand.cell[i] == Sand.TERRAIN && sand.isle[i] == isleId) { b.x += dx; b.y += dy; }
+        }
+    }
+
+    // ================= picking up terrain (mouse or finger) =================
+    /** Pick up the terrain in the grab circle at (x, y). False if there's nothing there (or grabbing is off). */
+    boolean grabTerrain(float x, float y) {
+        if (grabSize <= 0) return false;
+        if (sand.hand != null) sand.hand.release(sand);
+        return sand.grab(x, y, grabSize) != null;
+    }
+
+    void moveTerrainGrab(float x, float y) { if (sand.hand != null) sand.hand.moveTo(x, y); }
+
+    /** Let go: it's thrown with the pointer's speed. */
+    void releaseTerrain() { if (sand.hand != null) sand.hand.release(sand); }
+
+    boolean holdingTerrain() { return sand.hand != null && sand.hand.holding(); }
+
+    /** Is there terrain under (x, y) for the mouse or a finger to pick up? */
+    boolean terrainGrabbableAt(float x, float y) { return grabSize > 0 && sand.grabbable(x, y, 1); }
+
+    /** A faint dotted circle: what you're holding, or (with a mouse) what you'd pick up. */
+    private void drawGrabCircle() {
+        float cx, cy;
+        if (holdingTerrain()) { cx = sand.hand.hx; cy = sand.hand.hy; }
+        else if (hoverOn && terrainGrabbableAt(hoverX, hoverY)) { cx = hoverX; cy = hoverY; }   // (where a click would take it)
+        else return;
+        float r = grabSize + 1.5f;                       // just outside what it holds
+        int n = Math.max(12, Math.round(r * 6.3f));
+        for (int k = 0; k < n; k += 2) {
+            double a = k * 2 * Math.PI / n;
+            blend(Math.round(cx + (float) Math.cos(a) * r), Math.round(cy + (float) Math.sin(a) * r), 0x90FFFFFF);
+        }
+    }
+
     /** From (fx, fy), up (away from edge e) until clear of terrain: where a stickman can stand. */
     float[] clearOfTerrain(float fx, float fy, int e) {
         int k = 0;
@@ -2987,6 +3062,7 @@ final class World {
         }
         sand.render();
         fluid.render();
+        drawGrabCircle();
         for (Slime s : slimes) s.render(this);
         for (Bat b : bats) b.render(this);
 
@@ -4097,6 +4173,13 @@ final class World {
             }
             if (grounded && w.sand.terrainCount > 0) {
                 if (w.sand.terrainAt(x, y)) liftOut(w);            // terrain grew under it
+                if (w.sand.terrainAt(cx(), cy())) {                // squeezed under an overhang: knocked loose
+                    grounded = false;
+                    hopWind = 0;
+                    float s = w.rnd.nextBoolean() ? 1 : -1;
+                    vx = T[floor][0] * s * 1.2f - D[floor][0] * 0.8f;
+                    vy = T[floor][1] * s * 1.2f - D[floor][1] * 0.8f;
+                }
                 else if (!onEdge(w) && !w.sand.terrainAt(x + D[floor][0], y + D[floor][1])) {
                     grounded = false;                              // the ground gave way
                     hopWind = 0;
@@ -4145,10 +4228,12 @@ final class World {
                 }
                 float down = vx * D[floor][0] + vy * D[floor][1];
                 if (down > 0) {
-                    // falling onto it: land on top
+                    // falling onto it: land on top (if there's room for its body there)
+                    float ox = x, oy = y;
                     x += sx; y += sy;
                     liftOut(w);
-                    return true;
+                    if (!w.sand.terrainAt(cx(), cy())) return true;
+                    x = ox; y = oy;                                // a wedge under an overhang: no room, bounce off
                 }
                 // a hillside or an overhang: knock it back off the way it hit
                 if (w.sand.terrainAt(x + sx, y)) vx = -vx * 0.3f;

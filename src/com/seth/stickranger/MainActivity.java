@@ -121,12 +121,16 @@ public class MainActivity extends Activity {
 
         // ---- terrain ----
         LinearLayout terrain = card("Terrain");
-        terrain.addView(text("Hills from the sides, floating islands, grass, flowers, trees and icicles. "
-                + "Fire burns, ice melts, blasts break it apart. Steel never breaks.", 14, MUTED));
+        terrain.addView(text("Hills from the sides, drifting islands, grass, flowers, trees and icicles, and now and then "
+                + "a waterfall (hit its spring to stop it). Fire burns, ice melts, blasts break it apart. Steel never breaks. "
+                + "Touch dirt, sand or rock to pick up a clump, drag it about and let go to throw it.", 14, MUTED));
         chipRow(terrain, "Amount", new String[]{"None", "Some", "Lots"}, null, prefs.getInt(StickService.KEY_TERRAIN, Terrain.SOME),
                 i -> prefs.edit().putInt(StickService.KEY_TERRAIN, i).apply());
         chipRow(terrain, "Indestructible", new String[]{"Off", "On"}, null, prefs.getInt(StickService.KEY_TOUGH, 0),
                 i -> prefs.edit().putInt(StickService.KEY_TOUGH, i).apply());
+        slider(terrain, "Grab size (Off: terrain ignores touches)", 0, StickService.GRAB_MAX,
+                prefs.getInt(StickService.KEY_GRAB, StickService.GRAB_DEFAULT),
+                v -> v == 0 ? "Off" : v + " px", v -> prefs.edit().putInt(StickService.KEY_GRAB, v).apply());
         terrain.addView(space(10));
         TextView newLand = button("New landscape", false);
         newLand.setOnClickListener(v -> sendAction(StickService.ACTION_TERRAIN));

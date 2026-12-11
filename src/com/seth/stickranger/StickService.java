@@ -45,7 +45,8 @@ public class StickService extends Service implements SensorEventListener, Choreo
             KEY_RESPAWN = "respawnIdx", KEY_TEAM = "team", KEY_PVP = "pvpPct",
             KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class", KEY_LEVELS = "levels", KEY_MAX_ENEMIES = "maxEnemies",
             KEY_ACTIVE = "active", KEY_SPEED = "speed", KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut",
-            KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough";
+            KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough", KEY_GRAB = "grabSize";
+    static final int GRAB_DEFAULT = 6, GRAB_MAX = 16;
     static final int PVP_DEFAULT_PCT = 10;
     /** Respawn delay choices in seconds; 0 = never. */
     static final int[] RESPAWN_SECONDS = {0, 3, 5, 10, 20, 30, 60};
@@ -60,6 +61,12 @@ public class StickService extends Service implements SensorEventListener, Choreo
     private WindowManager.LayoutParams pixelLp;
     private final ArrayList<View> touchViews = new ArrayList<>();
     private final ArrayList<WindowManager.LayoutParams> touchLps = new ArrayList<>();
+    // invisible touch targets over the terrain, so a finger can pick it up
+    private final ArrayList<View> landViews = new ArrayList<>();
+    private final ArrayList<WindowManager.LayoutParams> landLps = new ArrayList<>();
+    static final int LAND_MAX = 24;
+    private boolean landDrag;
+    private int landMan = -1, landTick;
     private SensorManager sm;
     private SharedPreferences prefs;
     private SharedPreferences.OnSharedPreferenceChangeListener prefListener;
@@ -144,6 +151,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         for (int e = 0; e < 4; e++) world.setEdge(e, prefs.getInt(KEY_EDGE + e, 1) != 0);
         world.stayPut = prefs.getInt(KEY_STAYPUT, 1) != 0;
         world.setTerrain(Math.max(0, Math.min(2, prefs.getInt(KEY_TERRAIN, Terrain.SOME))), prefs.getInt(KEY_TOUGH, 0) != 0);
+        world.grabSize = Math.max(0, Math.min(GRAB_MAX, prefs.getInt(KEY_GRAB, GRAB_DEFAULT)));
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.getInt(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.getInt(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
@@ -255,6 +263,9 @@ public class StickService extends Service implements SensorEventListener, Choreo
         if (pixelView != null) {
             try { wm.removeView(pixelView); } catch (Exception ignored) { }
             for (View v : touchViews) try { wm.removeView(v); } catch (Exception ignored) { }
+            for (View v : landViews) try { wm.removeView(v); } catch (Exception ignored) { }
+            landViews.clear();
+            landLps.clear();
             touchViews.clear();
             touchLps.clear();
             pixelView = null;
@@ -337,6 +348,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         }
         if (ticks > 0) {
             syncTouchWindows();
+            if (++landTick >= 15 && !landDrag && landMan < 0) { landTick = 0; syncLandWindows(); }
             world.render(buf, Math.min(1f, acc / (float) TICK_NS));
             bitmap.setPixels(buf, 0, world.gw, 0, 0, world.gw, world.gh);
             pixelView.invalidate();
@@ -358,6 +370,113 @@ public class StickService extends Service implements SensorEventListener, Choreo
             }
         }
         Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    /**
+     * Cover the terrain a finger could pick up with a few invisible touch
+     * windows (tiles with enough earth in them, merged into rectangles), so
+     * touches everywhere else still reach the apps underneath.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private void syncLandWindows() {
+        ArrayList<int[]> rects = new ArrayList<>();
+        Sand sd = world.sand;
+        if (world.grabSize > 0 && sd.cell != null && sd.looseCount + sd.heldCount + sd.terrainCount > 0) {
+            for (int tile = 8; tile <= 64; tile *= 2) {
+                rects.clear();
+                int nx = (world.gw + tile - 1) / tile, ny = (world.gh + tile - 1) / tile;
+                boolean[] on = new boolean[nx * ny];
+                int[] cnt = new int[nx * ny];
+                for (int y = 0; y < world.gh; y++)
+                    for (int x = 0; x < world.gw; x++) if (sd.grabCell(y * world.gw + x)) cnt[(y / tile) * nx + x / tile]++;
+                for (int k = 0; k < on.length; k++) on[k] = cnt[k] >= tile * tile / 6;
+                ArrayList<int[]> growing = new ArrayList<>();
+                for (int ty = 0; ty < ny; ty++) {
+                    ArrayList<int[]> next = new ArrayList<>();
+                    for (int tx = 0; tx < nx; ) {
+                        if (!on[ty * nx + tx]) { tx++; continue; }
+                        int x0 = tx;
+                        while (tx < nx && on[ty * nx + tx]) tx++;
+                        int[] r = null;
+                        for (int[] g : growing) if (g[0] == x0 && g[2] == tx) { r = g; break; }
+                        if (r != null) { r[3] = ty + 1; growing.remove(r); next.add(r); }
+                        else { r = new int[]{x0, ty, tx, ty + 1}; next.add(r); rects.add(r); }
+                    }
+                    growing = next;
+                }
+                for (int[] r : rects) { r[0] *= tile; r[1] *= tile; r[2] *= tile; r[3] *= tile; }
+                if (rects.size() <= LAND_MAX) break;
+            }
+            if (rects.size() > LAND_MAX) rects.subList(LAND_MAX, rects.size()).clear();
+        }
+        while (landViews.size() < rects.size()) {
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.x = -10000;
+            cutout(lp);
+            View v = new View(winCtx);
+            v.setOnTouchListener((view, e) -> onLandTouch(e));
+            try { wm.addView(v, lp); } catch (Exception ex) { break; }
+            landViews.add(v);
+            landLps.add(lp);
+        }
+        for (int i = 0; i < landViews.size(); i++) {
+            WindowManager.LayoutParams lp = landLps.get(i);
+            int x, y, w, h;
+            if (i < rects.size()) {
+                int[] r = rects.get(i);
+                x = offX + r[0] * P; y = offY + r[1] * P;
+                w = (Math.min(world.gw, r[2]) - r[0]) * P; h = (Math.min(world.gh, r[3]) - r[1]) * P;
+            } else { x = -10000; y = 0; w = 1; h = 1; }
+            if (lp.x == x && lp.y == y && lp.width == w && lp.height == h) continue;
+            lp.x = x; lp.y = y; lp.width = w; lp.height = h;
+            try { wm.updateViewLayout(landViews.get(i), lp); } catch (Exception ignored) { }
+        }
+    }
+
+    /** A finger on the terrain: it picks up a clump (or the stickman standing there), drags it, and throws it. */
+    private boolean onLandTouch(MotionEvent e) {
+        float gx = (e.getRawX() - offX) / P, gy = (e.getRawY() - offY) / P;
+        if (landMan >= 0) {                                 // this touch turned out to be on a stickman
+            int idx = landMan;
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) landMan = -1;
+            return onTouch(idx, e);
+        }
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: {
+                if (dragIdx >= 0) return false;
+                float half = TOUCH_CELLS / 2f;
+                for (int i = 0; i < world.men.size(); i++) {
+                    Stick s = world.men.get(i);
+                    if (s.hidden()) continue;
+                    if (Math.abs(gx - world.manCenterX(s)) <= half && Math.abs(gy - world.manCenterY(s)) <= half) {
+                        landMan = i;
+                        return onTouch(i, e);
+                    }
+                }
+                landDrag = world.grabTerrain(gx, gy);
+                return true;
+            }
+            case MotionEvent.ACTION_MOVE:
+                if (landDrag) world.moveTerrainGrab(gx, gy);
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (landDrag) {
+                    world.moveTerrainGrab(gx, gy);
+                    world.releaseTerrain();
+                    landDrag = false;
+                }
+                return true;
+        }
+        return false;
     }
 
     // ---------- touch ----------

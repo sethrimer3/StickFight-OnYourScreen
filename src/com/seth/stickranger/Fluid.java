@@ -41,6 +41,7 @@ final class Fluid {
     int[] occ = new int[1024], nextOcc = new int[1024];
     int occN, tickNo;
     final ArrayList<Drop> drops = new ArrayList<>();
+    final ArrayList<Spring> springs = new ArrayList<>();
 
     Fluid(World w) {
         this.w = w;
@@ -57,6 +58,7 @@ final class Fluid {
         stamp = new int[n];
         occN = 0;
         drops.clear();
+        springs.clear();
     }
 
     /** All water, steam and fire gone (a new round). */
@@ -175,6 +177,7 @@ final class Fluid {
     void tick() {
         if (gw == 0) return;
         tickNo++;
+        for (int k = springs.size() - 1; k >= 0; k--) if (!springs.get(k).tick(this)) springs.remove(k);
         if (occN == 0) { tickDrops(); burnThings(); return; }
         int n = occN;
         int[] cur = occ;
@@ -392,12 +395,13 @@ final class Fluid {
             d.vx += DX[d.home] * 0.15f;
             d.vy += DY[d.home] * 0.15f;
             float sp = (float) Math.hypot(d.vx, d.vy);
+            if (d.soak > 0 && sp > 4.2f) { d.vx *= 4.2f / sp; d.vy *= 4.2f / sp; sp = 4.2f; }   // air holds a waterfall back
             int n = Math.max(1, (int) Math.ceil(sp));
             boolean landed = false;
             for (int s = 0; s < n; s++) {
                 float nx = d.x + d.vx / n, ny = d.y + d.vy / n;
                 int cx = Math.round(nx), cy = Math.round(ny);
-                if (!in(cx, cy) || solid(cx, cy) || type[cy * gw + cx] != NONE) {
+                if (!in(cx, cy) || solid(cx, cy) || (type[cy * gw + cx] != NONE && (d.soak == 0 || type[cy * gw + cx] != WATER))) {
                     if (in(cx, cy)) {
                         int j = cy * gw + cx;
                         // fire into water (or water onto fire): steam
@@ -426,6 +430,19 @@ final class Fluid {
         int cx = Math.max(0, Math.min(gw - 1, Math.round(d.x))), cy = Math.max(0, Math.min(gh - 1, Math.round(d.y)));
         int ux = -DX[d.home], uy = -DY[d.home];
         int lifeT = d.type == FIRE ? 90 + rnd.nextInt(80) : 160 + rnd.nextInt(160);
+        if (d.soak > 0) {                                   // waterfall water: a splash, and it soon soaks away
+            lifeT = d.soak;
+            if (rnd.nextInt(3) == 0) {
+                World.Particle p = new World.Particle();
+                p.x = d.x; p.y = d.y;
+                float up = 0.4f + rnd.nextFloat() * 0.7f, side = (rnd.nextFloat() - 0.5f) * 1.4f;
+                p.vx = -DX[d.home] * up + TX[d.home] * side; p.vy = -DY[d.home] * up + TY[d.home] * side;
+                p.gx = DX[d.home] * 0.06f; p.gy = DY[d.home] * 0.06f;
+                p.color = rnd.nextInt(3) == 0 ? 0xFFFFFFFF : WATER_PAL[3];
+                p.life = 6 + rnd.nextInt(8);
+                w.parts.add(p);
+            }
+        }
         for (int k = 0; k < 4; k++) {
             if (place(cx + ux * k, cy + uy * k, d.type, d.home, lifeT, d.team, d.owner)) return;
         }
@@ -458,9 +475,17 @@ final class Fluid {
                 w.put(x, y, Bend.FIRE_PAL[f < 2 ? 2 : f < 4 ? 3 : 4]);
             }
         }
+        for (Spring sp : springs) sp.render(this);
         for (Drop d : drops) {
             int x = Math.round(d.x), y = Math.round(d.y);
-            if (d.type == WATER) w.put(x, y, (d.life / 3) % 2 == 0 ? WATER_PAL[3] : WATER_PAL[2]);
+            if (d.type == WATER && d.soak > 0) {
+                // a waterfall: each drop a short streak, deep blue shot with light, glinting as it falls
+                int f = (Math.round(d.y * 0.6f + d.x * 1.7f) - clock / 2) & 7;
+                int c = f == 0 ? 0xFFF4FBFF : f < 3 ? WATER_PAL[3] : f < 6 ? WATER_PAL[2] : WATER_PAL[1];
+                float l = Math.min(1f, (float) Math.hypot(d.vx, d.vy) * 0.7f);
+                w.line(d.x - d.vx * l, d.y - d.vy * l, d.x, d.y, (0xD0 << 24) | (c & 0xFFFFFF));
+                w.put(x, y, c);
+            } else if (d.type == WATER) w.put(x, y, (d.life / 3) % 2 == 0 ? WATER_PAL[3] : WATER_PAL[2]);
             else if (d.type == FIRE) w.put(x, y, Bend.FIRE_PAL[3 + (d.life / 2) % 2]);
             else if (d.type == FLAME || d.type == BLUE_FLAME) w.blend(x, y, flameColor(d.maxLife + 4, d.type == BLUE_FLAME));
             else w.blend(x, y, (130 << 24) | STEAM_RGB);
@@ -483,6 +508,121 @@ final class Fluid {
         Stick owner = World.src;
         float x, y, vx, vy;
         byte type, home;
-        int team, life, maxLife;
+        int team, life, maxLife, soak;
+    }
+
+    // ============================================================ springs and waterfalls
+    /** Stop any spring within r of (x, y): something hit it. */
+    void hitSpring(float x, float y, float r) {
+        for (Spring sp : springs) {
+            if (sp.stopping) continue;
+            if (Math.abs(sp.mx - x) <= r + 0.5f && Math.abs(sp.my - y) <= r + 0.5f) sp.stop(this);
+        }
+    }
+
+    void shiftSprings(int isleId, int dx, int dy) {
+        for (Spring sp : springs) if (sp.isle == isleId) { sp.ax += dx; sp.ay += dy; sp.mx += dx; sp.my += dy; }
+    }
+
+    /**
+     * Open a spring somewhere in a cliff face (an island's side, a hillside, the
+     * underside of an overhang) where there's a clear drop below it. False if
+     * there's nowhere for one.
+     */
+    boolean openSpring() {
+        Sand s = w.sand;
+        if (s.cell == null || s.terrainCount < 40) return false;
+        int[] cand = new int[s.terrainCount];
+        int nc = 0;
+        for (int i = 0; i < s.cell.length && nc < cand.length; i++) if (s.cell[i] == Sand.TERRAIN) cand[nc++] = i;
+        for (int tries = 0; tries < 600 && nc > 0; tries++) {
+            int i = cand[rnd.nextInt(nc)];
+            byte m = s.mat[i];
+            if (m != Sand.M_DIRT && m != Sand.M_ROCK && m != Sand.M_GRASS) continue;
+            int x = i % gw, y = i / gw, g = s.home[i];
+            int ux = -DX[g], uy = -DY[g];
+            // rock above or below it too: water comes out of a rock face, not off a lone pixel
+            boolean above = s.in(x + ux, y + uy) && s.cell[(y + uy) * gw + x + ux] == Sand.TERRAIN;
+            boolean below = s.in(x - ux, y - uy) && s.cell[(y - uy) * gw + x - ux] == Sand.TERRAIN;
+            if (!above && !below) continue;
+            int side = rnd.nextBoolean() ? 1 : -1;
+            int mx = x + TX[g] * side, my = y + TY[g] * side;
+            if (!s.in(mx, my) || s.cell[my * gw + mx] != Sand.EMPTY) continue;
+            // a wide, clear fall below it, fanning out a little
+            boolean clear = true;
+            for (int k = 1; k <= 16 && clear; k++)
+                for (int j = -1; j <= 2 + k / 3 && clear; j++) {
+                    int bx = mx + DX[g] * k + TX[g] * side * j, by = my + DY[g] * k + TY[g] * side * j;
+                    clear = s.in(bx, by) && !s.isSolid(by * gw + bx);
+                }
+            if (!clear) continue;
+            boolean near = false;                             // not right next to another
+            for (Spring o : springs) near |= Math.abs(o.mx - mx) + Math.abs(o.my - my) < 20;
+            if (near) continue;
+            Spring sp = new Spring();
+            sp.ax = x; sp.ay = y; sp.mx = mx; sp.my = my;
+            sp.g = g; sp.side = side;
+            sp.isle = s.isle[i];
+            sp.life = 50 * (25 + rnd.nextInt(35));
+            sp.flow = 2.2f + rnd.nextFloat() * 1.8f;
+            springs.add(sp);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * A spring pouring a waterfall out of the rock. Its water is only passing
+     * through: it splashes where it lands and soaks away in a second or so, so
+     * it never floods the ground. Hit it (or tear its rock away) and it stops.
+     */
+    static final class Spring {
+        int ax, ay, mx, my, g, side, isle, life, t, stopT;
+        float flow, acc;
+        boolean stopping;
+
+        void stop(Fluid f) {
+            if (stopping) return;
+            stopping = true;
+            stopT = 0;
+            for (int k = 0; k < 8; k++) {                    // a last burst of spray
+                World.Particle p = new World.Particle();
+                p.x = mx; p.y = my;
+                p.vx = (f.rnd.nextFloat() - 0.5f) * 1.8f; p.vy = (f.rnd.nextFloat() - 0.5f) * 1.8f;
+                p.gx = DX[g] * 0.08f; p.gy = DY[g] * 0.08f;
+                p.color = k % 2 == 0 ? 0xFFFFFFFF : WATER_PAL[3];
+                p.life = 8 + f.rnd.nextInt(8);
+                f.w.parts.add(p);
+            }
+        }
+
+        /** False once it has run dry. */
+        boolean tick(Fluid f) {
+            t++;
+            Sand s = f.w.sand;
+            if (!stopping && (t > life || !s.in(ax, ay) || s.cell[ay * f.gw + ax] != Sand.TERRAIN)) stop(f);
+            if (stopping && ++stopT > 30) return false;
+            if (!s.in(mx, my) || s.cell[my * f.gw + mx] != Sand.EMPTY) return !stopping;
+            // it swells in, runs, and trickles away at the end (or fast when it's hit)
+            float k = Math.min(1, t / 60f) * Math.min(1, (life - t) / 100f);
+            if (stopping) k = Math.max(0, 1 - stopT / 10f) * 0.5f;
+            acc += flow * Math.max(0, k);
+            while (acc >= 1) {
+                acc -= 1;
+                float out = 0.35f + f.rnd.nextFloat() * 0.35f;
+                Drop d = f.drop(mx + (f.rnd.nextFloat() - 0.5f) * 1.6f, my + (f.rnd.nextFloat() - 0.5f) * 1.6f,
+                        TX[g] * side * out + DX[g] * 0.2f, TY[g] * side * out + DY[g] * 0.2f, WATER, g, World.NO_TEAM);
+                if (d != null) { d.soak = 25 + f.rnd.nextInt(25); d.owner = null; }
+            }
+            return true;
+        }
+
+        void render(Fluid f) {
+            if (stopping && stopT > 10) return;
+            // a wet, glinting mouth in the rock
+            int c = ((t / 4) & 1) == 0 ? 0xFFF4FBFF : WATER_PAL[3];
+            f.w.put(mx, my, c);
+            f.w.put(ax, ay, Sand.mix(0xFF1C4F96, 0xFF3A3A44, 0.5f));      // the dark wet hollow it springs from
+        }
     }
 }

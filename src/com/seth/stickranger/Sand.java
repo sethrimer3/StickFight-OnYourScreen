@@ -49,6 +49,10 @@ final class Sand {
     short[] burnT;
     int[] burnList = new int[256], thawList = new int[256];
     short[] thawT;
+    short[] isle;                              // which floating island a terrain cell belongs to (0: none)
+    final ArrayList<Isle> isles = new ArrayList<>();
+    Isle curIsle;                              // the island being laid down (Terrain.island)
+    Hand hand;                                 // terrain picked up by the mouse or a finger
     int burnN, thawN, terrainCount;
     short[] hold;
     boolean[] inActive;
@@ -73,6 +77,9 @@ final class Sand {
         cell = new byte[n]; home = new byte[n]; tone = new byte[n]; team = new byte[n]; still = new byte[n];
         hold = new short[n];
         mat = new byte[n]; dur = new byte[n]; burnT = new short[n]; thawT = new short[n];
+        isle = new short[n];
+        isles.clear();
+        hand = null;
         burnN = thawN = terrainCount = 0;
         inActive = new boolean[n];
         activeN = 0;
@@ -106,6 +113,7 @@ final class Sand {
         team[i] = (byte) tm;
         still[i] = 0;
         mat[i] = M_SAND;
+        isle[i] = 0;
         if (state == LOOSE) { looseCount++; activate(i); }
         else {
             heldCount++;
@@ -121,6 +129,7 @@ final class Sand {
         else if (cell[i] == TERRAIN) terrainCount--;
         cell[i] = EMPTY;
         burnT[i] = 0;
+        isle[i] = 0;
         wakeAround(i);
     }
 
@@ -181,6 +190,7 @@ final class Sand {
         stepHeld();
         if (burnN > 0) stepBurning();
         if (thawN > 0) stepThaw();
+        for (int k = 0; k < isles.size(); k++) isles.get(k).tick(this);
         erode();
         for (int i = ctls.size() - 1; i >= 0; i--) {
             Ctl c = ctls.get(i);
@@ -280,7 +290,8 @@ final class Sand {
                     g.vx = g.vx * 0.7f + (g.tx - g.x) * 0.3f;
                     g.vy = g.vy * 0.7f + (g.ty - g.y) * 0.3f;
                     float sp = (float) Math.hypot(g.vx, g.vy);
-                    if (sp > 4.5f) { g.vx *= 4.5f / sp; g.vy *= 4.5f / sp; }
+                    float cap = g.ctl instanceof Hand ? 9 : 4.5f;
+                    if (sp > cap) { g.vx *= cap / sp; g.vy *= cap / sp; }
                     g.x += g.vx; g.y += g.vy;
                     if (Math.abs(g.tx - g.x) < 0.9f && Math.abs(g.ty - g.y) < 0.9f) {
                         g.ctl.arrive(this, g);
@@ -318,7 +329,7 @@ final class Sand {
                 }
                 g.x = nx; g.y = ny;
             }
-            if (dead) { free.remove(k); continue; }
+            if (dead) { g.landed = true; free.remove(k); continue; }
             int cx = Math.round(g.x), cy = Math.round(g.y);
             if (!in(cx, cy)) { cx = Math.max(0, Math.min(gw - 1, cx)); cy = Math.max(0, Math.min(gh - 1, cy)); g.x = cx; g.y = cy; }
             int i = cy * gw + cx;
@@ -329,6 +340,7 @@ final class Sand {
                     place(i, LOOSE, g.home, (byte) (g.tone & ~0), World.NO_TEAM, 0);
                     mat[i] = g.mat;
                 }
+                g.landed = true;
                 free.remove(k);
             }
         }
@@ -359,6 +371,7 @@ final class Sand {
      * Very light things (a flame puff) are stopped without digging.
      */
     boolean hit(float x, float y, int tm, float power) {
+        if (!w.fluid.springs.isEmpty() && power >= 0.1f) w.fluid.hitSpring(x, y, 1.5f);
         if (!solidFor(x, y, tm)) return false;
         if (power < 0.1f) return true;
         int r = power >= 3 ? 2 : power >= 1 ? 1 : 0;
@@ -380,6 +393,7 @@ final class Sand {
 
     /** An explosion: every grain within r flies outward, faster nearer the middle. */
     void blast(float x, float y, float r, float power) {
+        if (!w.fluid.springs.isEmpty()) w.fluid.hitSpring(x, y, r);
         int ri = (int) Math.ceil(r);
         int cx = Math.round(x), cy = Math.round(y);
         for (int oy = -ri; oy <= ri; oy++)
@@ -400,6 +414,7 @@ final class Sand {
         int n = Math.max(1, (int) Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
         for (int k = 0; k <= n; k++) {
             float t = k / (float) n;
+            if (!w.fluid.springs.isEmpty()) w.fluid.hitSpring(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 1.5f);
             int i = idx(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
             if (i < 0 || cell[i] == EMPTY || (cell[i] == HELD && team[i] == tm)) continue;
             toGrain(i, vx * (0.6f + t * 0.6f) + (rnd.nextFloat() - 0.5f), vy * (0.6f + t * 0.6f) + (rnd.nextFloat() - 0.5f));
@@ -470,7 +485,9 @@ final class Sand {
         team[i] = (byte) World.NO_TEAM;
         dur[i] = (byte) DURABILITY[m];
         burnT[i] = 0;
+        isle[i] = curIsle != null ? curIsle.id : 0;
         terrainCount++;
+        if (curIsle != null) curIsle.add(i);
     }
 
     /** Wipe all terrain (and its fires and thawing ice), keeping sand. */
@@ -478,10 +495,14 @@ final class Sand {
         if (cell == null) return;
         for (int i = 0; i < cell.length; i++) if (cell[i] == TERRAIN || (cell[i] == LOOSE && mat[i] != M_SAND)) remove(i);
         burnN = thawN = 0;
+        isles.clear();
+        curIsle = null;
+        if (w.fluid != null) w.fluid.springs.clear();
     }
 
     /** Something hit a terrain cell: it takes damage, and breaks when it's had enough (steel never does). */
     void hitTerrain(int i, float vx, float vy) {
+        if (!w.fluid.springs.isEmpty()) w.fluid.hitSpring(i % gw, i / gw, 1.5f);
         byte m = mat[i];
         if (w.terrainTough || m == M_STEEL) return;
         if (SOFT[m]) { breakCell(i, vx, vy); return; }
@@ -688,6 +709,8 @@ final class Sand {
             case M_ROCK: return STONE_PAL[v % 3];
             case M_WOOD: return WOOD_PAL[v % 3];
             case M_ASH: return ASH_PAL[v % 3];
+            case M_GRASS: return GRASS_PAL[v % 2 == 0 ? 0 : 3];
+            case M_LEAF: return LEAF_PAL[v % 3];
             default: return DIRT_PAL[0];
         }
     }
@@ -893,7 +916,7 @@ final class Sand {
         float x, y, vx, vy, tx, ty;
         byte home, tone, mat;
         int mode = FREE, age, slot;
-        boolean sink, gone;
+        boolean sink, gone, landed;
         Ctl ctl;
     }
 
@@ -1177,6 +1200,290 @@ final class Sand {
             g.sink = true;                                   // most of it goes back into the ground
             g.vx = fx * 1.2f + ux * 0.4f;
             g.vy = fy * 1.2f + uy * 0.4f;
+        }
+    }
+
+    // ============================================================ floating islands
+    /** Start laying down a floating island (every terrain cell placed until endIsle belongs to it). */
+    Isle beginIsle(Random r) {
+        Isle a = new Isle();
+        a.id = (short) (isles.size() + 1);
+        // a slow, gentle loop: a few percent of the screen each way, a minute or so round
+        a.ax = gw * (0.03f + r.nextFloat() * 0.035f);
+        a.ay = gh * (0.012f + r.nextFloat() * 0.02f);
+        a.px = 2600 + r.nextInt(2400);
+        a.py = 1900 + r.nextInt(2000);
+        a.phx = r.nextFloat() * 6.28f;
+        a.phy = r.nextFloat() * 6.28f;
+        curIsle = a;
+        isles.add(a);
+        return a;
+    }
+
+    void endIsle() { curIsle = null; }
+
+    /**
+     * A floating island drifting on its own slow loop. It moves whole, one
+     * pixel at a time, carrying whoever's standing on it, and waits when
+     * something solid is in the way.
+     */
+    static final class Isle {
+        short id;
+        float ax, ay, phx, phy;
+        int px, py, t, ox, oy;                 // loop periods (ticks), age, how far it's moved
+        int[] cells = new int[256];
+        int n;
+
+        void add(int i) {
+            if (n == cells.length) cells = java.util.Arrays.copyOf(cells, n * 2);
+            cells[n++] = i;
+            // (s.isle is set by the caller below)
+        }
+
+        void tick(Sand s) {
+            t++;
+            if (s.w.terrainDrift == 0) return;
+            float sp = s.w.terrainDrift;
+            int tx = Math.round(ax * (float) Math.sin(t * sp * 6.2832f / px + phx));
+            int ty = Math.round(ay * (float) Math.sin(t * sp * 6.2832f / py + phy));
+            if (tx != ox) { int d = tx > ox ? 1 : -1; if (s.shiftIsle(this, d, 0)) ox += d; }
+            else if (ty != oy) { int d = ty > oy ? 1 : -1; if (s.shiftIsle(this, 0, d)) oy += d; }
+        }
+    }
+
+    /** Move a whole island one pixel. False (and nothing moves) if it's blocked. */
+    boolean shiftIsle(Isle a, int dx, int dy) {
+        int k = 0;
+        for (int j = 0; j < a.n; j++) {
+            int i = a.cells[j];
+            if (cell[i] == TERRAIN && isle[i] == a.id) a.cells[k++] = i;
+        }
+        a.n = k;
+        if (k == 0) return false;
+        int d = dx + dy * gw;
+        for (int j = 0; j < k; j++) {
+            int i = a.cells[j], x = i % gw + dx, y = i / gw + dy;
+            if (!in(x, y)) return false;
+            int t = i + d;
+            if (cell[t] == EMPTY || isle[t] == a.id || cell[t] == LOOSE || isSoft(t)) continue;
+            return false;                                       // a hill, another island, a bender's wall
+        }
+        w.carry(a.id, dx, dy);                                  // riders first, while they can still see it under them
+        // lift it out...
+        byte[] cm = new byte[k], ct = new byte[k], ch = new byte[k], cd = new byte[k];
+        short[] cb = new short[k];
+        int burning = 0;
+        for (int j = 0; j < k; j++) {
+            int i = a.cells[j];
+            cm[j] = mat[i]; ct[j] = tone[i]; ch[j] = home[i]; cd[j] = dur[i]; cb[j] = burnT[i];
+            if (cb[j] > 0) burning++;
+            cell[i] = EMPTY; isle[i] = 0; burnT[i] = 0;
+        }
+        if (burning > 0) {                                      // its fires move with it
+            int q = 0;
+            for (int j = 0; j < burnN; j++) { int i = burnList[j]; if (cell[i] == TERRAIN) burnList[q++] = i; }
+            burnN = q;
+        }
+        // ...and set it down one pixel over, nudging aside loose sand and crushing flowers in the way
+        for (int j = 0; j < k; j++) {
+            int t = a.cells[j] + d;
+            if (cell[t] == LOOSE) {
+                int x2 = t % gw + dx, y2 = t / gw + dy;
+                if (in(x2, y2) && cell[y2 * gw + x2] == EMPTY) {
+                    int u = y2 * gw + x2;
+                    cell[u] = LOOSE; home[u] = home[t]; tone[u] = tone[t]; team[u] = team[t]; mat[u] = mat[t]; isle[u] = 0;
+                    still[u] = 0; activate(u);
+                    cell[t] = EMPTY;
+                } else { toGrain(t, dx * 0.8f, dy * 0.8f); }
+            } else if (cell[t] != EMPTY) remove(t);              // a flower (its own cells were lifted already)
+            cell[t] = TERRAIN; mat[t] = cm[j]; tone[t] = ct[j]; home[t] = ch[j]; dur[t] = cd[j]; burnT[t] = cb[j];
+            team[t] = (byte) World.NO_TEAM; isle[t] = a.id;
+            a.cells[j] = t;
+            if (cb[j] > 0) {
+                if (burnN == burnList.length) burnList = java.util.Arrays.copyOf(burnList, burnN * 2);
+                burnList[burnN++] = t;
+            }
+        }
+        w.fluid.shiftSprings(a.id, dx, dy);
+        for (int j = 0; j < k; j++) wakeAround(a.cells[j] - d);
+        return true;
+    }
+
+    // ============================================================ picking up terrain
+    /**
+     * Pick up everything in a circle of radius r round (x, y): loose sand and
+     * terrain (not steel or ice; nothing but sand when terrain is tough), and
+     * any grains flying there. Plants in it are torn to bits. Returns null if
+     * there was nothing to take.
+     */
+    Hand grab(float x, float y, int r) {
+        if (cell == null || r <= 0) return null;
+        Hand h = new Hand();
+        h.owner = null;
+        h.team = World.NO_TEAM;
+        h.hx = h.lx = x; h.hy = h.ly = y;
+        int cx = Math.round(x), cy = Math.round(y);
+        boolean tough = w.terrainTough;
+        for (int oy = -r; oy <= r; oy++)
+            for (int ox = -r; ox <= r; ox++) {
+                if (ox * ox + oy * oy > r * r + r * 0.6f) continue;
+                int px = cx + ox, py = cy + oy;
+                if (!in(px, py)) continue;
+                int i = py * gw + px;
+                byte c = cell[i];
+                if (c == EMPTY) continue;
+                byte m = mat[i];
+                if (c == TERRAIN) {
+                    if (tough || m == M_STEEL || m == M_ICE) continue;
+                    if (SOFT[m]) { breakCell(i, 0, 0); continue; }
+                }
+                if (free.size() >= MAX_FREE) break;
+                byte tn = tone[i];
+                if (c == HELD) tn |= ROCKY;
+                int e = home[i];
+                remove(i);
+                Grain g = new Grain();
+                g.x = px; g.y = py;
+                g.home = (byte) e;
+                g.tone = (byte) (tn & ~FROST);
+                g.mat = m;
+                h.take(g, ox, oy);
+                free.add(g);
+            }
+        for (Grain g : free) {                                  // and catch what's flying past
+            if (g.ctl != null || g.mode != FREE) continue;
+            float ox = g.x - x, oy = g.y - y;
+            if (ox * ox + oy * oy > r * r) continue;
+            h.take(g, Math.round(ox), Math.round(oy));
+        }
+        if (h.n == 0) return null;
+        ctls.add(h);
+        hand = h;
+        return h;
+    }
+
+    /** Is there anything to pick up within r of (x, y)? */
+    boolean grabbable(float x, float y, int r) {
+        if (cell == null || looseCount + heldCount + terrainCount == 0) return false;
+        int cx = Math.round(x), cy = Math.round(y);
+        for (int oy = -r; oy <= r; oy++)
+            for (int ox = -r; ox <= r; ox++) {
+                int px = cx + ox, py = cy + oy;
+                if (!in(px, py)) continue;
+                int i = py * gw + px;
+                if (grabCell(i)) return true;
+            }
+        return false;
+    }
+
+    /** Could a hand pick this cell up? (Sand, a bender's earth, or terrain that isn't tough, steel, ice or a plant.) */
+    boolean grabCell(int i) {
+        byte c = cell[i];
+        if (c == LOOSE || c == HELD) return true;
+        return c == TERRAIN && !w.terrainTough && mat[i] != M_STEEL && mat[i] != M_ICE && !SOFT[mat[i]];
+    }
+
+    /**
+     * Earth in your hand: each grain is pulled to its place round the pointer.
+     * Let go and it's thrown with the pointer's speed, knocking over whatever
+     * it hits on the way.
+     */
+    static final class Hand extends Ctl {
+        float hx, hy, lx, ly, vx, vy;
+        Grain[] gs = new Grain[64];
+        int[] offX = new int[64], offY = new int[64];
+        int n, flyT = -1;
+        final HashSet<Object> hit = new HashSet<>();
+
+        void take(Grain g, int ox, int oy) {
+            if (n == gs.length) {
+                gs = java.util.Arrays.copyOf(gs, n * 2);
+                offX = java.util.Arrays.copyOf(offX, n * 2);
+                offY = java.util.Arrays.copyOf(offY, n * 2);
+            }
+            g.mode = BOUND;
+            g.ctl = this;
+            g.vx = g.vy = 0;
+            gs[n] = g; offX[n] = ox; offY[n] = oy;
+            n++;
+        }
+
+        boolean holding() { return flyT < 0 && !done; }
+
+        void moveTo(float x, float y) { hx = x; hy = y; }
+
+        /** Let go: everything flies off with the pointer's speed. */
+        void release(Sand s) {
+            if (flyT >= 0) return;
+            flyT = 0;
+            float sp = (float) Math.hypot(vx, vy), cap = 9;
+            float k = sp > cap ? cap / sp : 1;
+            for (int i = 0; i < n; i++) {
+                Grain g = gs[i];
+                if (g.ctl != this) continue;
+                g.mode = FREE;
+                g.age = 0;
+                g.vx = vx * k * (0.85f + s.rnd.nextFloat() * 0.3f) + (s.rnd.nextFloat() - 0.5f) * 0.5f;
+                g.vy = vy * k * (0.85f + s.rnd.nextFloat() * 0.3f) + (s.rnd.nextFloat() - 0.5f) * 0.5f;
+            }
+            if (s.hand == this) s.hand = null;
+        }
+
+        @Override
+        void tick(Sand s) {
+            if (flyT < 0) {
+                vx = vx * 0.5f + (hx - lx) * 0.5f;
+                vy = vy * 0.5f + (hy - ly) * 0.5f;
+                lx = hx; ly = hy;
+                for (int i = 0; i < n; i++) {
+                    Grain g = gs[i];
+                    if (g.ctl != this) continue;
+                    g.tx = hx + offX[i]; g.ty = hy + offY[i];
+                }
+                return;
+            }
+            // thrown: anything the clump flies into gets knocked about
+            if (++flyT > 70) { finish(); return; }
+            float mx = 0, my = 0, mvx = 0, mvy = 0;
+            int m = 0;
+            for (int i = 0; i < n; i++) {
+                Grain g = gs[i];
+                if (g.ctl != this || g.landed) continue;
+                mx += g.x; my += g.y; mvx += g.vx; mvy += g.vy; m++;
+            }
+            if (m == 0) { finish(); return; }
+            mx /= m; my /= m; mvx /= m; mvy /= m;
+            float sp = (float) Math.hypot(mvx, mvy);
+            if (sp < 2.2f) return;
+            float rad = 2.5f + (float) Math.sqrt(m) * 0.45f;
+            int dmg = Math.max(1, Math.min(8, m / 25));
+            World w = s.w;
+            World.src = null;
+            for (Stick o : w.men) {
+                if (o.dead || hit.contains(o) || o.body.dragJoint >= 0) continue;
+                for (int j = 0; j < StickBody.N; j++) {
+                    if (Math.abs(o.body.x[j] - mx) < rad && Math.abs(o.body.y[j] - my) < rad) {
+                        hit.add(o);
+                        w.hurtMan(o, mvx * 0.35f, mvy * 0.35f, dmg, false, true);
+                        break;
+                    }
+                }
+            }
+            for (Slime sl : w.slimes) {
+                if (hit.contains(sl) || Math.hypot(sl.cx() - mx, sl.cy() - my) > rad + 2) continue;
+                hit.add(sl);
+                sl.hit(dmg, mvx / sp, mvy / sp);
+            }
+            for (World.Bat b : w.bats) {
+                if (hit.contains(b) || b.hp <= 0 || Math.hypot(b.x - mx, b.y - my) > rad + 2) continue;
+                hit.add(b);
+                b.damage(dmg);
+            }
+        }
+
+        private void finish() {
+            for (int i = 0; i < n; i++) if (gs[i].ctl == this) gs[i].ctl = null;
+            done = true;
         }
     }
 }

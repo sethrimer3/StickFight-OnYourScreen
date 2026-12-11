@@ -140,9 +140,13 @@ final class DesktopSettings {
         JPanel freshRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         freshRow.add(fresh);
         terrain.add(freshRow, full(2));
-        terrain.add(textBlock("Hills grow from the sides that are on, islands float in the middle, with grass, flowers, trees, "
-                + "icicles and the odd steel ledge. Fire burns grass and wood, ice melts and water freezes, and blasts, blades "
-                + "and shots break dirt and rock into falling debris. Steel never breaks."), full(3));
+        slider(terrain, 3, "Grab size", 0, Desktop.GRAB_MAX, prefs.get(Desktop.KEY_GRAB, Desktop.GRAB_DEFAULT),
+                v -> v == 0 ? "Off" : v + " px", v -> set(Desktop.KEY_GRAB, v));
+        terrain.add(textBlock("Hills grow from the sides that are on, islands drift in the middle, with grass, flowers, trees, "
+                + "icicles and the odd steel ledge, and now and then a spring pours a waterfall (hit it to stop it). Fire burns "
+                + "grass and wood, ice melts and water freezes, and blasts, blades and shots break dirt and rock into falling "
+                + "debris. Steel never breaks. Grab size is the circle of dirt, sand and rock the mouse picks up: drag it about "
+                + "and let go to throw it (Off: the mouse only picks up stickmen)."), full(4));
         add(screenPage, terrain);
 
         JPanel time = section("Time");

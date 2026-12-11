@@ -58,7 +58,7 @@ public final class Desktop {
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
             KEY_SCREEN = "screen", KEY_LEVELS = "levels", KEY_DARK = "dark", KEY_CONTROL = "control",
             KEY_PDEV = "playerDevice", KEY_PSTICK = "playerStick", KEY_PLAYOUT = "playerLayout",
-            KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut", KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough",
+            KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut", KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough", KEY_GRAB = "grabSize",
             KEY_MAX_ENEMIES = "maxEnemies", KEY_ACTIVE = "active", KEY_SPEED = "speed",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
@@ -92,6 +92,8 @@ public final class Desktop {
 
     // mouse: one drag at a time
     private int dragIdx = -1;
+    private boolean terrainDrag;                     // holding a clump of terrain
+    static final int GRAB_DEFAULT = 6, GRAB_MAX = 16;
     private long downTime;
     private float downX, downY;
 
@@ -396,6 +398,7 @@ public final class Desktop {
         for (int e = 0; e < 4; e++) world.setEdge(e, prefs.get(KEY_EDGE + e, 1) != 0);
         world.stayPut = prefs.get(KEY_STAYPUT, 1) != 0;
         world.setTerrain(Math.max(0, Math.min(2, prefs.get(KEY_TERRAIN, Terrain.SOME))), prefs.get(KEY_TOUGH, 0) != 0);
+        world.grabSize = Math.max(0, Math.min(GRAB_MAX, prefs.get(KEY_GRAB, GRAB_DEFAULT)));
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.get(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.get(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
@@ -598,25 +601,31 @@ public final class Desktop {
         }
     }
 
-    /** Takes clicks only while the mouse is over a stickman (or dragging one). */
+    /** Takes clicks only while the mouse is over a stickman or terrain it can pick up (or while dragging). */
     private void updateHover() {
-        if (dragIdx >= 0) { setPassThrough(false); return; }
         PointerInfo pi = MouseInfo.getPointerInfo();
-        if (pi == null) return;
+        if (pi == null) { world.hoverOn = false; return; }
         Point p = pi.getLocation();
+        float gx, gy;
         if (windowed) {
-            if (!canvas.isShowing()) return;
+            if (!canvas.isShowing()) { world.hoverOn = false; return; }
             Point c = canvas.getLocationOnScreen();
-            float gx = (p.x - c.x - offX) / (float) P, gy = (p.y - c.y - offY) / (float) P;
-            boolean over = manAt(gx, gy) >= 0;
+            gx = (p.x - c.x - offX) / (float) P; gy = (p.y - c.y - offY) / (float) P;
+        } else {
+            gx = (p.x - screen.x - offX) / (float) P; gy = (p.y - screen.y - offY) / (float) P;
+        }
+        world.hoverX = gx; world.hoverY = gy;
+        world.hoverOn = gx >= 0 && gy >= 0 && gx < world.gw && gy < world.gh;
+        if (dragIdx >= 0 || terrainDrag) { if (!windowed) setPassThrough(false); return; }
+        boolean over = manAt(gx, gy) >= 0 || world.terrainGrabbableAt(gx, gy);
+        if (windowed) {
             if (over != hoverHand) {
                 hoverHand = over;
                 canvas.setCursor(Cursor.getPredefinedCursor(over ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
             }
             return;
         }
-        float gx = (p.x - screen.x - offX) / (float) P, gy = (p.y - screen.y - offY) / (float) P;
-        setPassThrough(manAt(gx, gy) < 0);
+        setPassThrough(!over);
     }
 
     private boolean hoverHand;
@@ -644,7 +653,14 @@ public final class Desktop {
         if (!SwingUtilities.isLeftMouseButton(e)) return;
         float gx = (e.getX() - offX) / (float) P, gy = (e.getY() - offY) / (float) P;
         int idx = manAt(gx, gy);
-        if (idx < 0) return;
+        if (idx < 0) {
+            // no stickman there: pick up the terrain under the mouse, if any
+            if (world.grabTerrain(gx, gy)) {
+                terrainDrag = true;
+                canvas.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+            }
+            return;
+        }
         dragIdx = idx;
         downTime = e.getWhen();
         downX = gx;
@@ -654,6 +670,7 @@ public final class Desktop {
     }
 
     void drag(MouseEvent e) {
+        if (terrainDrag) { world.moveTerrainGrab((e.getX() - offX) / (float) P, (e.getY() - offY) / (float) P); return; }
         if (dragIdx < 0 || dragIdx >= world.men.size()) return;
         world.moveGrab(world.men.get(dragIdx), (e.getX() - offX) / (float) P, (e.getY() - offY) / (float) P);
     }
@@ -662,6 +679,14 @@ public final class Desktop {
         if (SwingUtilities.isLeftMouseButton(e)) mouseHeld[0] = false;
         if (SwingUtilities.isRightMouseButton(e)) mouseHeld[1] = false;
         if (e.isPopupTrigger() && !keyboardPlayer()) { popup(e); return; }
+        if (terrainDrag) {
+            terrainDrag = false;
+            world.moveTerrainGrab((e.getX() - offX) / (float) P, (e.getY() - offY) / (float) P);
+            world.releaseTerrain();                          // thrown with the mouse's speed
+            canvas.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            hoverHand = true;
+            return;
+        }
         if (dragIdx < 0) return;
         int idx = dragIdx;
         dragIdx = -1;
