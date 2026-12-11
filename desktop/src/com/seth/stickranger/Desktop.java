@@ -397,7 +397,7 @@ public final class Desktop {
         world.setControlled(mask);
         for (int e = 0; e < 4; e++) world.setEdge(e, prefs.get(KEY_EDGE + e, 1) != 0);
         world.stayPut = prefs.get(KEY_STAYPUT, 1) != 0;
-        world.setTerrain(Math.max(0, Math.min(2, prefs.get(KEY_TERRAIN, Terrain.SOME))), prefs.get(KEY_TOUGH, 0) != 0);
+        world.setTerrain(Math.max(0, Math.min(Level.FIRST+Level.ALL.length-1, prefs.get(KEY_TERRAIN, Terrain.SOME))), prefs.get(KEY_TOUGH, 0) != 0);
         world.grabSize = Math.max(0, Math.min(GRAB_MAX, prefs.get(KEY_GRAB, GRAB_DEFAULT)));
         world.round.skipHint = "CLICK";
         world.round.setRules(prefs.get(KEY_RULE, Round.FREE), prefs.get(KEY_KOS, 3), prefs.get(KEY_ROUND_MIN, 3));
@@ -510,7 +510,11 @@ public final class Desktop {
     }
 
     /** Every player's device, read through his bindings into the stickman he plays. */
+    private boolean regenerateHeld;
     private void readKeys() {
+        boolean regenerate = key(java.awt.event.KeyEvent.VK_F6, java.awt.event.KeyEvent.VK_F6);
+        if (regenerate && !regenerateHeld) world.newTerrain();
+        regenerateHeld = regenerate;
         for (int p = 0; p < PLAYERS; p++) {
             int dev = playerDevice(p), slot = playerStick(p);
             if (dev == DEV_NONE || slot < 0) continue;

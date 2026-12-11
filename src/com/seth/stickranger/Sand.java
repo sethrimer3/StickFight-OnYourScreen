@@ -25,16 +25,17 @@ final class Sand {
 
     // ---- terrain materials (mat[] of a TERRAIN cell; LOOSE debris keeps its material too) ----
     static final byte M_SAND = 0, M_DIRT = 1, M_GRASS = 2, M_ROCK = 3, M_WOOD = 4, M_LEAF = 5, M_BLADE = 6,
-            M_STEM = 7, M_FLOWER = 8, M_ICE = 9, M_STEEL = 10, M_ASH = 11;
+            M_STEM = 7, M_FLOWER = 8, M_ICE = 9, M_STEEL = 10, M_ASH = 11, M_CONCRETE = 12, M_GLASS = 13, M_CRYSTAL = 14;
+    boolean checkAnchors;
     /** Hits each takes before breaking (0: never). */
-    static final int[] DURABILITY = {1, 2, 2, 6, 4, 1, 1, 1, 1, 3, 0, 1};
-    static final boolean[] BURNS = {false, false, true, false, true, true, true, true, true, false, false, false};
+    static final int[] DURABILITY = {1, 2, 2, 6, 4, 1, 1, 1, 1, 3, 0, 1, 5, 1, 8};
+    static final boolean[] BURNS = {false, false, true, false, true, true, true, true, true, false, false, false, false, false, false};
     /** Soft: grass blades and flowers. Nothing collides with them; they're trampled, burnt or crushed. */
-    static final boolean[] SOFT = {false, false, false, false, false, false, true, true, true, false, false, false};
+    static final boolean[] SOFT = {false, false, false, false, false, false, true, true, true, false, false, false, false, false, false};
     /** How long it burns (ticks) before it's burnt out. */
-    static final int[] BURN_TIME = {0, 0, 40, 0, 220, 50, 18, 25, 20, 0, 0, 0};
+    static final int[] BURN_TIME = {0, 0, 40, 0, 220, 50, 18, 25, 20, 0, 0, 0, 0, 0, 0};
     /** Chance a burning neighbour catches it, each tick. */
-    static final float[] CATCH = {0, 0, 0.035f, 0, 0.012f, 0.05f, 0.12f, 0.08f, 0.1f, 0, 0, 0};
+    static final float[] CATCH = {0, 0, 0.035f, 0, 0.012f, 0.05f, 0.12f, 0.08f, 0.1f, 0, 0, 0, 0, 0, 0};
     static final byte FROST = 0x20;          // tone flag: frozen plant, brittle
     static final int FREE = 0, BOUND = 1, FLY = 2;
     static final int MAX_FREE = 1800;
@@ -126,7 +127,10 @@ final class Sand {
     void remove(int i) {
         if (cell[i] == LOOSE) looseCount--;
         else if (cell[i] == HELD) heldCount--;
-        else if (cell[i] == TERRAIN) terrainCount--;
+        else if (cell[i] == TERRAIN) {
+            terrainCount--;
+            checkAnchors = true;
+        }
         cell[i] = EMPTY;
         burnT[i] = 0;
         isle[i] = 0;
@@ -186,6 +190,10 @@ final class Sand {
     // ============================================================ simulation
     void tick() {
         if (gw == 0) return;
+        if (checkAnchors) {
+            checkAnchors = false;
+            if (w.map != null && !w.map.crystals.isEmpty()) FloatingIslands.detach(this);
+        }
         stepLoose();
         stepHeld();
         if (burnN > 0) stepBurning();
@@ -380,6 +388,7 @@ final class Sand {
     }
 
     void knock(int cx, int cy, int r, float vx, float vy, float spread, int tm) {
+        if (w.map != null) w.map.gust(cx,cy,r+4);
         for (int oy = -r; oy <= r; oy++)
             for (int ox = -r; ox <= r; ox++) {
                 if (ox * ox + oy * oy > r * r + 1) continue;
@@ -393,6 +402,7 @@ final class Sand {
 
     /** An explosion: every grain within r flies outward, faster nearer the middle. */
     void blast(float x, float y, float r, float power) {
+        if (w.map != null) w.map.gust(x,y,r+6);
         if (!w.fluid.springs.isEmpty()) w.fluid.hitSpring(x, y, r);
         int ri = (int) Math.ceil(r);
         int cx = Math.round(x), cy = Math.round(y);
@@ -410,6 +420,7 @@ final class Sand {
 
     /** A blade or limb sweeping through: bat away every grain on the line, along its motion. */
     void swipe(float x0, float y0, float x1, float y1, float vx, float vy, int tm) {
+        if (w.map != null) w.map.gust(x1,y1,8);
         if (looseCount + heldCount + terrainCount == 0) return;
         int n = Math.max(1, (int) Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
         for (int k = 0; k <= n; k++) {
@@ -685,6 +696,9 @@ final class Sand {
         }
         int c;
         switch (m) {
+            case M_CONCRETE: c = STEEL_PAL[top ? 3 : v%2]; break;
+            case M_GLASS: c = ICE_PAL[1]; break;
+            case M_CRYSTAL: c = ICE_PAL[3]; break;
             case M_DIRT: c = (tone[i] & 3) == 3 ? DIRT_PAL[3] : DIRT_PAL[top ? 4 : v % 3]; break;
             case M_GRASS: c = GRASS_PAL[top ? 2 : v % 2 == 0 ? 0 : 3]; break;
             case M_ROCK: c = STONE_PAL[top ? 3 : v % 3]; break;
@@ -705,6 +719,8 @@ final class Sand {
     static int grainColor(Grain g) {
         int v = g.tone & 3;
         switch (g.mat) {
+            case M_CONCRETE: return STEEL_PAL[v%3];
+            case M_GLASS: case M_CRYSTAL: return ICE_PAL[1];
             case M_DIRT: return DIRT_PAL[v % 3];
             case M_ROCK: return STONE_PAL[v % 3];
             case M_WOOD: return WOOD_PAL[v % 3];

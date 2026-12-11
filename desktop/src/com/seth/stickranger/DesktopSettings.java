@@ -127,9 +127,21 @@ final class DesktopSettings {
         add(screenPage, sides);
 
         JPanel terrain = section("Terrain");
-        JComboBox<String> amount = combo(new String[]{"None", "Some", "Lots"}, prefs.get(Desktop.KEY_TERRAIN, Terrain.SOME));
+        JComboBox<String> amount = combo(Level.names(), prefs.get(Desktop.KEY_TERRAIN, Terrain.SOME));
+        amount.setRenderer(new LevelRenderer());
+        Timer previews = new Timer(100, e -> {
+            amount.repaint();
+            if (amount.isPopupVisible()) {
+                Object popup = amount.getUI().getAccessibleChild(amount,0);
+                if (popup instanceof javax.swing.plaf.basic.ComboPopup)
+                    ((javax.swing.plaf.basic.ComboPopup)popup).getList().repaint();
+            }
+        });
+        amount.addHierarchyListener(e -> {
+            if (amount.isShowing()) previews.start(); else previews.stop();
+        });
         amount.addActionListener(e -> set(Desktop.KEY_TERRAIN, amount.getSelectedIndex()));
-        row(terrain, 0, "Amount", amount);
+        row(terrain, 0, "Level", amount);
         JCheckBox tough = new JCheckBox("Indestructible: nothing burns, breaks, melts or gets trampled",
                 prefs.get(Desktop.KEY_TOUGH, 0) != 0);
         tough.addActionListener(e -> set(Desktop.KEY_TOUGH, tough.isSelected() ? 1 : 0));
@@ -139,6 +151,20 @@ final class DesktopSettings {
         fresh.addActionListener(e -> d.world.newTerrain());
         JPanel freshRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         freshRow.add(fresh);
+        fresh.setText("New landscape (F6)");
+        javax.swing.JTextField seed = new javax.swing.JTextField(8);
+        JButton replay = new JButton("Replay seed");
+        replay.addActionListener(e -> {
+            try {
+                int n = Integer.parseInt(seed.getText().trim());
+                if (n < 0 || n >= 100000000 || d.world.map == null) throw new NumberFormatException();
+                d.world.replay(n);
+            } catch (NumberFormatException bad) {
+                javax.swing.JOptionPane.showMessageDialog(frame,"Choose a named level and enter up to eight digits.");
+            }
+        });
+        freshRow.add(seed);
+        freshRow.add(replay);
         terrain.add(freshRow, full(2));
         slider(terrain, 3, "Grab size", 0, Desktop.GRAB_MAX, prefs.get(Desktop.KEY_GRAB, Desktop.GRAB_DEFAULT),
                 v -> v == 0 ? "Off" : v + " px", v -> set(Desktop.KEY_GRAB, v));
@@ -699,7 +725,32 @@ final class DesktopSettings {
         return c;
     }
 
-    /** Team names with a dot in the team's head color. */
+    static final class LevelIcon implements Icon {
+        final Level.Preview preview;
+        final java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(
+                112,64,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        LevelIcon(int index) { preview = new Level.Preview(index); }
+        public int getIconWidth() { return 112; }
+        public int getIconHeight() { return 64; }
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            image.setRGB(0,0,112,64,preview.frame((int)(System.nanoTime()/20000000L)),0,112);
+            g.drawImage(image,x,y,null);
+        }
+    }
+
+    static final class LevelRenderer extends DefaultListCellRenderer {
+        final Icon[] icons = new Icon[Level.ALL.length];
+        LevelRenderer() {
+            for (int i=0;i<icons.length;i++) icons[i] = new LevelIcon(i);
+        }
+        @Override public Component getListCellRendererComponent(JList<?> list,Object value,int index,boolean selected,boolean focus) {
+            JLabel label = (JLabel)super.getListCellRendererComponent(list,value,index,selected,focus);
+            int i = java.util.Arrays.asList(Level.names()).indexOf(value)-Level.FIRST;
+            label.setIcon(i<0 ? null : icons[i]);
+            return label;
+        }
+    }
+
     static final class TeamRenderer extends DefaultListCellRenderer {
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean sel, boolean focus) {
