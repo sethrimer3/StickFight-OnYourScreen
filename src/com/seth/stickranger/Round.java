@@ -13,6 +13,12 @@ import java.util.ArrayList;
  * clapping), confetti, the scores, graphs of KOs and damage over the round, and
  * a timeline of every knockout, fall and level-up. Then the next round starts.
  *
+ * Team battles: when two or more stickmen share a team (and there's another
+ * team to fight), teammates share one score. Their KOs and damage add up to the
+ * team's total, which is what wins the round, fills the scoreboard, stands on
+ * the podium and draws the graphs. A team can't hurt itself, so nobody gets
+ * credit for hitting or knocking out a teammate.
+ *
  * Pure Java (no Android), drawn into World's pixel buffer.
  */
 final class Round {
@@ -21,6 +27,7 @@ final class Round {
     static final int PLAY = 0, OVER = 1, RESULTS = 2;
     static final int OVER_TICKS = 100, RESULTS_TICKS = 50 * 22;
     static final int EV_KO = 0, EV_FALL = 1, EV_LEVEL = 2;
+    static final String[] TEAM_NAMES = {"YELLOW", "RED", "BLUE", "GREEN"};
 
     final World w;
     int rule = FREE, killTarget = 3, minutes = 3;
@@ -32,14 +39,24 @@ final class Round {
     int samples;
     /** The final standings (best first), frozen when the round ends. */
     final ArrayList<Row> rows = new ArrayList<>();
-    boolean draw;
+    /** In a team battle: one row per team (totals of its members), best first; rows above are then grouped by team. */
+    final ArrayList<Row> teamRows = new ArrayList<>();
+    boolean draw, teamsEnded;
     final ArrayList<float[]> confetti = new ArrayList<>();
     String skipHint;                  // how the host skips the results ("CLICK", "TAP"), or null
 
     static final class Row {
-        int slot, team, kos, falls, level, monsters, color;
+        int slot, team, kos, falls, level, monsters, color, members = 1;
         float dmg, score;
     }
+
+    static final java.util.Comparator<Row> BEST_FIRST = (p, q) -> {
+        // the rule's score, then damage, KOs and fewest falls to break ties
+        if (p.score != q.score) return Float.compare(q.score, p.score);
+        if (p.dmg != q.dmg) return Float.compare(q.dmg, p.dmg);
+        if (p.kos != q.kos) return Integer.compare(q.kos, p.kos);
+        return Integer.compare(p.falls, q.falls);
+    };
 
     Round(World w) { this.w = w; }
 
@@ -67,6 +84,8 @@ final class Round {
         t = overT = rt = 0;
         events.clear();
         rows.clear();
+        teamRows.clear();
+        teamsEnded = false;
         confetti.clear();
         samples = 0;
         draw = false;
@@ -96,7 +115,10 @@ final class Round {
         if (t % 50 == 0) sample();
         if (!on()) return;
         boolean end = false;
-        if (rule == KILLS) for (Stick s : w.men) end |= koScore(s) >= killTarget;
+        if (rule == KILLS) {
+            if (teamBattle()) { for (int tm = 0; tm < 4; tm++) end |= teamScore(tm) >= killTarget; }
+            else for (Stick s : w.men) end |= koScore(s) >= killTarget;
+        }
         if (timed() && t >= limitTicks()) end = true;
         if (w.respawnTicks == 0 && rivals() && !events.isEmpty()) {
             // no respawning: the last side standing has won
@@ -122,6 +144,24 @@ final class Round {
             else if (s.team != team) return true;
         }
         return false;
+    }
+
+    /** A team battle: some team has two or more stickmen, and there's another team to fight. */
+    boolean teamBattle() {
+        if (!rivals()) return false;
+        boolean[] seen = new boolean[4];
+        for (Stick s : w.men) {
+            if (seen[s.team]) return true;
+            seen[s.team] = true;
+        }
+        return false;
+    }
+
+    /** A team's shared score: its members' scores added up. */
+    float teamScore(int team) {
+        float v = 0;
+        for (Stick s : w.men) if (s.team == team) v += score(s);
+        return v;
     }
 
     int koScore(Stick s) { return rivals() ? s.kills : s.kills + s.monstersKilled; }
@@ -161,14 +201,34 @@ final class Round {
             r.monsters = s.monstersKilled; r.dmg = s.dmgDealt; r.score = score(s);
             rows.add(r);
         }
-        // best first: the rule's score, then damage, KOs and fewest falls to break ties
-        rows.sort((p, q) -> {
-            if (p.score != q.score) return Float.compare(q.score, p.score);
-            if (p.dmg != q.dmg) return Float.compare(q.dmg, p.dmg);
-            if (p.kos != q.kos) return Integer.compare(q.kos, p.kos);
-            return Integer.compare(p.falls, q.falls);
-        });
-        draw = rows.size() > 1 && rows.get(0).score == rows.get(1).score && rows.get(0).dmg == rows.get(1).dmg;
+        rows.sort(BEST_FIRST);
+        teamRows.clear();
+        teamsEnded = teamBattle();
+        if (teamsEnded) {
+            // one row per team: its members' totals
+            for (Row r : rows) {
+                Row tr = null;
+                for (Row o : teamRows) if (o.team == r.team) tr = o;
+                if (tr == null) {
+                    tr = new Row();
+                    tr.team = r.team; tr.slot = r.slot; tr.members = 0; tr.color = Stick.TEAM_HEAD[r.team];
+                    teamRows.add(tr);
+                }
+                tr.members++;
+                tr.slot = Math.min(tr.slot, r.slot);
+                tr.kos += r.kos; tr.falls += r.falls; tr.monsters += r.monsters;
+                tr.dmg += r.dmg; tr.score += r.score;
+                tr.level = Math.max(tr.level, r.level);
+            }
+            teamRows.sort(BEST_FIRST);
+            // the stickmen grouped by their team's place, best first within it
+            rows.sort((p, q) -> {
+                int a = teamRank(p.team), b = teamRank(q.team);
+                return a != b ? Integer.compare(a, b) : BEST_FIRST.compare(p, q);
+            });
+        }
+        ArrayList<Row> ranked = teamsEnded ? teamRows : rows;
+        draw = ranked.size() > 1 && ranked.get(0).score == ranked.get(1).score && ranked.get(0).dmg == ranked.get(1).dmg;
         // colours: each stickman's head colour, a shade darker for a teammate's twin
         for (int i = 0; i < rows.size(); i++) {
             int c = Stick.TEAM_HEAD[rows.get(i).team], same = 0;
@@ -177,6 +237,11 @@ final class Round {
         }
         state = OVER;
         overT = 0;
+    }
+
+    int teamRank(int team) {
+        for (int i = 0; i < teamRows.size(); i++) if (teamRows.get(i).team == team) return i;
+        return teamRows.size();
     }
 
     int colorOf(int slot) {
@@ -204,11 +269,22 @@ final class Round {
     private void renderHud() {
         String clock = timed() ? time(Math.max(0, limitTicks() - t)) : time(t);
         boolean hurry = timed() && limitTicks() - t < 50 * 10 && state == PLAY;
-        int n = 0;
-        for (Stick s : w.men) n++;
-        int[] scores = new int[n], cols = new int[n];
-        int k = 0;
-        for (Stick s : w.men) { scores[k] = Math.round(score(s)); cols[k] = Stick.TEAM_HEAD[s.team]; k++; }
+        int[] scores, cols;
+        if (teamBattle()) {
+            // one score per team, in team order
+            boolean[] has = new boolean[4];
+            int n = 0;
+            for (Stick s : w.men) if (!has[s.team]) { has[s.team] = true; n++; }
+            scores = new int[n]; cols = new int[n];
+            int k = 0;
+            for (int tm = 0; tm < 4; tm++) if (has[tm]) { scores[k] = Math.round(teamScore(tm)); cols[k] = Stick.TEAM_HEAD[tm]; k++; }
+        } else {
+            int n = w.men.size();
+            scores = new int[n]; cols = new int[n];
+            int k = 0;
+            for (Stick s : w.men) { scores[k] = Math.round(score(s)); cols[k] = Stick.TEAM_HEAD[s.team]; k++; }
+        }
+        int n = scores.length;
         // layout: [clock]  ■3  ■1  ■0   (twice the size on a big screen)
         int z = w.gw >= 400 && w.gh >= 200 ? 2 : 1;
         int wClock = textW(clock, z), wTot = wClock + 4 * z;
@@ -238,8 +314,9 @@ final class Round {
         boolean wide = W > H * 1.15f && W >= 200;
         int big = W >= 400 && H >= 250 ? 3 : W >= 120 ? 2 : 1;
         // ---- title ----
-        Row win = rows.get(0);
-        String title = draw ? "DRAW!" : "P" + (win.slot + 1) + " WINS!";
+        Row win = teamsEnded ? teamRows.get(0) : rows.get(0);
+        String title = draw ? "DRAW!" : (teamsEnded ? TEAM_NAMES[win.team] : "P" + (win.slot + 1)) + " WINS!";
+        if (textW(title, big) > W - 4 && big > 1) big--;
         int ty = 4;
         int tx = (W - textW(title, big)) / 2;
         text(title, tx + 1, ty + 1, big, 0xFF202020);
@@ -254,14 +331,14 @@ final class Round {
         if (wide) {
             int left = Math.max(110, Math.min(W / 2, 330));
             int tz = W >= 400 && H >= 250 ? 2 : 1;
-            int podH = Math.max(60, Math.min(H - top - 12 - rows.size() * 8 * tz - 8, 150));
+            int podH = Math.max(60, Math.min(H - top - 12 - tableLines() * 8 * tz - 8, 150));
             podium(4, top, left - 8, podH);
             table(6, top + podH + 6, left - 12, tz);
             int gx = left + 6, gw = W - gx - 8;
             int tlH = 26;
             int gh = (footY - 6 - tlH - top - 8) / 2;
-            chart("KOS", kos, gx, top, gw, gh, false);
-            chart("DAMAGE", dmg, gx, top + gh + 6, gw, gh, true);
+            chart("KOS", kos, gx, top, gw, gh);
+            chart("DAMAGE", dmg, gx, top + gh + 6, gw, gh);
             timeline(gx, footY - tlH - 4, gw);
         } else {
             int podH = Math.max(40, Math.min(80, (H - top) / 3));
@@ -271,8 +348,8 @@ final class Round {
             int tlH = 26;
             int gh = Math.max(18, (footY - 6 - tlH - y - 6) / 2);
             if (y + 2 * gh + 6 + tlH < footY) {
-                chart("KOS", kos, 6, y, W - 12, gh, false);
-                chart("DAMAGE", dmg, 6, y + gh + 6, W - 12, gh, true);
+                chart("KOS", kos, 6, y, W - 12, gh);
+                chart("DAMAGE", dmg, 6, y + gh + 6, W - 12, gh);
                 timeline(6, y + 2 * gh + 12, W - 12);
             }
         }
@@ -281,7 +358,11 @@ final class Round {
     }
 
     private String ruleLine() {
-        String len = time(t);
+        String len = time(t), pre = teamsEnded ? "TEAMS - " : "";
+        return pre + rulePart(len);
+    }
+
+    private String rulePart(String len) {
         switch (rule) {
             case KILLS: return "FIRST TO " + killTarget + " KO" + (killTarget == 1 ? "" : "S") + " - " + len;
             case TIMED_KILLS: return "MOST KOS IN " + minutes + " MIN";
@@ -290,9 +371,10 @@ final class Round {
         }
     }
 
-    /** The podium: 2nd, 1st, 3rd on blocks, 4th beside them, each with name and score underneath. */
+    /** The podium: 2nd, 1st, 3rd on blocks, 4th beside them, each with name and score underneath. In a team battle, each team stands together on its block. */
     private void podium(int x0, int y0, int width, int height) {
-        int n = rows.size();
+        ArrayList<Row> ranked = teamsEnded ? teamRows : rows;
+        int n = ranked.size();
         int k = width >= 200 && height >= 110 ? 2 : 1;       // big screens: bigger stickmen
         int bw = Math.max(14, Math.min(30 * k, width / 5));
         int h1 = Math.max(12, Math.min(height - 22 - 22 * k, bw + 6)), h2 = h1 * 2 / 3, h3 = h1 * 2 / 5;
@@ -305,7 +387,7 @@ final class Round {
         for (int q = 0; q < 4; q++) {
             int r = place[q];
             if (r >= n) continue;
-            Row row = rows.get(r);
+            Row row = ranked.get(r);
             int x = bx[q], h = bh[q];
             if (h > 0) {
                 int c = blockC[q];
@@ -316,8 +398,19 @@ final class Round {
                 if (h >= 9) text(num, x + (bw - textW(num, 1)) / 2, floor - h + 4, 1, Sand.mix(c, 0xFF000000, 0.55f));
             } else box(x, floor, bw, 1, 0xFF404050);
             int fx = x + bw / 2, fy = floor - h - 1;
-            figure(fx, fy, row, r, k);
-            String name = "P" + (row.slot + 1);
+            if (teamsEnded) {
+                // the whole team on its block, side by side
+                int m = 0;
+                for (Row o : rows) if (o.team == row.team) m++;
+                int j = 0;
+                for (Row o : rows) {
+                    if (o.team != row.team) continue;
+                    figure(x + Math.round(bw * (j + 1) / (float) (m + 1)), fy, o, r, k);
+                    j++;
+                }
+            } else figure(fx, fy, row, r, k);
+            String name = teamsEnded ? TEAM_NAMES[row.team] : "P" + (row.slot + 1);
+            if (teamsEnded && textW(name, 1) > bw + 2) name = name.substring(0, 1);
             text(name, fx - textW(name, 1) / 2, floor + 2, 1, row.color);
             String sc = rule == TIMED_DAMAGE ? String.valueOf(Math.round(row.dmg)) : String.valueOf(row.kos);
             text(sc, fx - textW(sc, 1) / 2, floor + 8, 1, 0xFFB0B4C0);
@@ -379,27 +472,61 @@ final class Round {
         box(x0, y0, k, sz, c); box(x0 + sz - k, y0, k, sz, c);
     }
 
-    /** The scores: one line each, best first. Returns the y below it. */
+    private int tableLines() { return rows.size() + (teamsEnded ? teamRows.size() : 0); }
+
+    /** The scores: one line each, best first (in a team battle, each team's total with its members under it). Returns the y below it. */
     private int table(int x, int y, int width, int z) {
         boolean roomy = width >= 120 * z;
+        int line = 0;
+        if (teamsEnded) {
+            for (int i = 0; i < teamRows.size(); i++) {
+                Row tr = teamRows.get(i);
+                int yy = y + line++ * 8 * z;
+                text((i + 1) + ".", x, yy, z, 0xFF8890A0);
+                String name = TEAM_NAMES[tr.team];
+                if (!roomy) name = name.substring(0, 1);
+                text(name, x + 9 * z, yy, z, tr.color);
+                int sx = x + 9 * z + textW(name, z) + 4 * z;
+                text(stats(tr, roomy, false, x + width - sx, z), sx, yy, z, 0xFFFFFFFF);
+                for (Row r : rows) {
+                    if (r.team != tr.team) continue;
+                    yy = y + line++ * 8 * z;
+                    text("P" + (r.slot + 1), x + 13 * z, yy, z, r.color);
+                    text(stats(r, roomy, true, width - 24 * z, z), x + 24 * z, yy, z, 0xFFA8ACB8);
+                }
+            }
+            return y + line * 8 * z;
+        }
         for (int i = 0; i < rows.size(); i++) {
             Row r = rows.get(i);
             int yy = y + i * 8 * z;
             text((i + 1) + ".", x, yy, z, 0xFF8890A0);
             text("P" + (r.slot + 1), x + 9 * z, yy, z, r.color);
-            String s = roomy ? r.kos + " KO  " + r.falls + " FALL  " + Math.round(r.dmg) + " DMG  LV" + r.level
-                             : r.kos + "KO " + r.falls + "F " + Math.round(r.dmg) + "D";
-            if (textW(s, z) > width - 20 * z) s = r.kos + "/" + r.falls + "/" + Math.round(r.dmg);
-            text(s, x + 20 * z, yy, z, 0xFFD8DCE6);
+            text(stats(r, roomy, true, width - 20 * z, z), x + 20 * z, yy, z, 0xFFD8DCE6);
         }
         return y + rows.size() * 8 * z;
     }
 
-    /** A little line chart over the round, one line per stickman. */
-    private void chart(String title, float[][] data, int x, int y, int width, int height, boolean dmgChart) {
+    private static String stats(Row r, boolean roomy, boolean level, int room, int z) {
+        String s = roomy ? r.kos + " KO  " + r.falls + " FALL  " + Math.round(r.dmg) + " DMG" + (level ? "  LV" + r.level : "")
+                         : r.kos + "KO " + r.falls + "F " + Math.round(r.dmg) + "D";
+        if (textW(s, z) > room) s = r.kos + "/" + r.falls + "/" + Math.round(r.dmg);
+        return s;
+    }
+
+    /** A little line chart over the round, one line per stickman (per team, adding up its members, in a team battle). */
+    private void chart(String title, float[][] data, int x, int y, int width, int height) {
         if (width < 20 || height < 14) return;
+        ArrayList<Row> lines = teamsEnded ? teamRows : rows;
+        float[][] series = new float[lines.size()][];
+        for (int k = 0; k < lines.size(); k++) {
+            Row l = lines.get(k);
+            if (!teamsEnded) { series[k] = data[l.slot]; continue; }
+            series[k] = new float[samples];
+            for (Row r : rows) if (r.team == l.team) for (int i = 0; i < samples; i++) series[k][i] += data[r.slot][i];
+        }
         float max = 1;
-        for (Row r : rows) for (int i = 0; i < samples; i++) max = Math.max(max, data[r.slot][i]);
+        for (float[] sr : series) for (int i = 0; i < samples; i++) max = Math.max(max, sr[i]);
         text(title, x, y, 1, 0xFFB8BCC8);
         String m = String.valueOf(Math.round(max));
         text(m, x + width - textW(m, 1), y, 1, 0xFF707888);
@@ -409,12 +536,12 @@ final class Round {
         box(gx, gy, 1, gh, 0xFF505868);
         int span = Math.max(1, timed() ? Math.max(samples - 1, minutes * 60) : samples - 1);
         // draw the leader last so it's on top
-        for (int k = rows.size() - 1; k >= 0; k--) {
-            Row r = rows.get(k);
+        for (int k = lines.size() - 1; k >= 0; k--) {
+            Row r = lines.get(k);
             int px = -1, py = 0;
             for (int i = 0; i < samples; i++) {
                 int sx = gx + 1 + Math.round((gw - 2) * i / (float) span);
-                int sy = gy + gh - 2 - Math.round((gh - 3) * data[r.slot][i] / max);
+                int sy = gy + gh - 2 - Math.round((gh - 3) * series[k][i] / max);
                 if (px >= 0) w.line(px, py, sx, sy, r.color);
                 px = sx; py = sy;
             }
