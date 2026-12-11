@@ -43,7 +43,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
     static final String PREFS = "stick", KEY_COUNT = "count", KEY_SPAWN = "spawnMult",
             KEY_RESPAWN = "respawnIdx", KEY_TEAM = "team", KEY_PVP = "pvpPct",
             KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class", KEY_LEVELS = "levels", KEY_MAX_ENEMIES = "maxEnemies",
-            KEY_ACTIVE = "active";
+            KEY_ACTIVE = "active", KEY_SPEED = "speed";
     static final int PVP_DEFAULT_PCT = 10;
     /** Respawn delay choices in seconds; 0 = never. */
     static final int[] RESPAWN_SECONDS = {0, 3, 5, 10, 20, 30, 60};
@@ -133,6 +133,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         for (int i = 0; i < 4; i++) if (world.slotActive[i] != isActive(prefs, i)) world.setActive(i, isActive(prefs, i));
         world.spawnMult = Math.max(0, Math.min(50, prefs.getInt(KEY_SPAWN, 1)));
         world.maxEnemies = Math.max(1, Math.min(100, prefs.getInt(KEY_MAX_ENEMIES, 8)));
+        world.timeScale = Math.max(0, Math.min(10, prefs.getInt(KEY_SPEED, 10))) / 10f;
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.getInt(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.getInt(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;
@@ -305,7 +306,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
     @Override
     public void doFrame(long nanos) {
         if (pixelView == null) return;
-        if (lastNanos != 0) acc += Math.min(100_000_000L, nanos - lastNanos);
+        if (lastNanos != 0) acc += (long) (Math.min(100_000_000L, nanos - lastNanos) * world.timeScale);   // slow time
         lastNanos = nanos;
         if (updateScreen(false)) {
             try { wm.updateViewLayout(pixelView, pixelLp); } catch (Exception ignored) { }
@@ -316,9 +317,15 @@ public class StickService extends Service implements SensorEventListener, Choreo
             acc -= TICK_NS;
             ticks++;
         }
+        if (ticks == 0 && world.timeScale < 1) {
+            // slow time: no tick this frame, but draw the in-between so motion stays smooth
+            world.render(buf, Math.min(1f, acc / (float) TICK_NS));
+            bitmap.setPixels(buf, 0, world.gw, 0, 0, world.gw, world.gh);
+            pixelView.invalidate();
+        }
         if (ticks > 0) {
             syncTouchWindows();
-            world.render(buf);
+            world.render(buf, Math.min(1f, acc / (float) TICK_NS));
             bitmap.setPixels(buf, 0, world.gw, 0, 0, world.gw, world.gh);
             pixelView.invalidate();
             for (int i = 0; i < touchViews.size() && i < world.men.size(); i++) {

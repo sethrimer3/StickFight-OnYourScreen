@@ -76,6 +76,8 @@ public class MainActivity extends Activity {
 
         // ---- world ----
         LinearLayout world = card("World");
+        slider(world, "Time speed", 0, 10, prefs.getInt(StickService.KEY_SPEED, 10),
+                v -> v * 10 + "%", v -> prefs.edit().putInt(StickService.KEY_SPEED, v).apply());
         slider(world, "Enemy spawn rate", 0, 50, prefs.getInt(StickService.KEY_SPAWN, 1),
                 v -> v == 0 ? "None" : v + "×", v -> prefs.edit().putInt(StickService.KEY_SPAWN, v).apply());
         slider(world, "Max enemies at once", 1, 100, prefs.getInt(StickService.KEY_MAX_ENEMIES, 8),

@@ -57,7 +57,7 @@ public final class Desktop {
             KEY_TEAM = "team", KEY_PVP = "pvpPct", KEY_MELEE = "melee", KEY_RANGED = "ranged",
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
             KEY_SCREEN = "screen", KEY_LEVELS = "levels", KEY_DARK = "dark", KEY_CONTROL = "control",
-            KEY_MAX_ENEMIES = "maxEnemies", KEY_ACTIVE = "active",
+            KEY_MAX_ENEMIES = "maxEnemies", KEY_ACTIVE = "active", KEY_SPEED = "speed",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
     static final int MIN_W = 32, MIN_H = 24;          // smallest window world, in game pixels (a stickman is ~17 tall)
@@ -384,6 +384,7 @@ public final class Desktop {
         for (int i = 0; i < 4; i++) if (world.slotActive[i] != isActive(i)) world.setActive(i, isActive(i));
         world.spawnMult = Math.max(0, Math.min(50, prefs.get(KEY_SPAWN, 1)));
         world.maxEnemies = Math.max(1, Math.min(100, prefs.get(KEY_MAX_ENEMIES, 8)));
+        world.timeScale = Math.max(0, Math.min(10, prefs.get(KEY_SPEED, 10))) / 10f;
         world.setControlled(prefs.get(KEY_CONTROL, -1));
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.get(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
@@ -439,7 +440,7 @@ public final class Desktop {
     // ---------- loop (all on the Swing thread) ----------
     private void step() {
         long now = System.nanoTime();
-        acc += Math.min(100_000_000L, now - lastNanos);
+        acc += (long) (Math.min(100_000_000L, now - lastNanos) * world.timeScale);   // slow time: game time runs slower
         lastNanos = now;
         if (!shown) { acc = 0; return; }
         if (windowed) updateSize(false);   // follows the window live while it's being resized
@@ -456,12 +457,16 @@ public final class Desktop {
             }
         }
         updateHover();
+        // draw at a steady frame rate, each frame between the last tick and the next, so slow time stays smooth
         boolean light = prefs.get(KEY_LIGHT, 0) != 0;
-        if (ticks > 0 && (!light || tickCount % 2 == 0 || ticks > 1)) {
-            world.render(buf);
+        if (now - lastFrame >= (light ? 40_000_000L : 16_000_000L)) {
+            lastFrame = now;
+            world.render(buf, Math.min(1f, acc / (float) TICK_NS));
             canvas.repaint();
         }
     }
+
+    private long lastFrame;
 
     // ---------- the player's stickman ----------
     static final int VK_W = 0x57, VK_A = 0x41, VK_S = 0x53, VK_D = 0x44, VK_J = 0x4A, VK_K = 0x4B,

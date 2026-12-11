@@ -116,6 +116,7 @@ final class World {
 
     int spawnMult = 1;       // 0..50
     int maxEnemies = 8;      // slimes and bats on screen at once, 1..100
+    float timeScale = 1f;    // game speed, 0..1: the host feeds ticks this much slower and draws in between
     final boolean[] slotActive = {true, false, false, false};   // which of the four stickmen are out
     int respawnTicks = 250;  // 0 = no respawning
     float pvpMult = 0.1f;    // damage multiplier when a stickman hits a stickman
@@ -2784,6 +2785,58 @@ final class World {
     // ================= render =================
     int[] buf;
 
+    /**
+     * Draw the world `alpha` (0..1) of the way from the last tick to the
+     * current one. When time runs slow, ticks are further apart than frames;
+     * drawing everything that moves at its in-between position keeps motion
+     * smooth instead of stepping. (Grid sand, water and fire stay on their cells.)
+     */
+    void render(int[] out, float alpha) {
+        if (alpha >= 0.999f) { render(out); return; }
+        float k = alpha - 1;                              // how far back from "now" (negative)
+        // stickmen: Verlet's previous positions are where they were last tick
+        int need = men.size() * StickBody.N * 2;
+        if (saveBody.length < need) saveBody = new float[need];
+        int n = 0;
+        for (Stick s : men) {
+            StickBody b = s.body;
+            for (int i = 0; i < StickBody.N; i++) {
+                saveBody[n++] = b.x[i]; saveBody[n++] = b.y[i];
+                if (b.pinned[i] || i == b.dragJoint) continue;
+                b.x[i] += (b.x[i] - b.px[i]) * k;
+                b.y[i] += (b.y[i] - b.py[i]) * k;
+            }
+        }
+        shiftMovers(k);
+        render(out);
+        shiftMovers(-k);
+        n = 0;
+        for (Stick s : men) {
+            StickBody b = s.body;
+            for (int i = 0; i < StickBody.N; i++) { b.x[i] = saveBody[n++]; b.y[i] = saveBody[n++]; }
+        }
+    }
+
+    private float[] saveBody = new float[0];
+
+    /** Move everything with a velocity by k ticks of it (and back again with -k). */
+    private void shiftMovers(float k) {
+        for (Arrow a : arrows) if (!a.stuck) { a.x += a.vx * k; a.y += a.vy * k; }
+        for (Star st : stars) if (!st.stuck) { st.x += st.vx * k; st.y += st.vy * k; }
+        for (Shard sh : shards) { sh.x += sh.vx * k; sh.y += sh.vy * k; }
+        for (Bullet b : bullets) { b.x += b.vx * k; b.y += b.vy * k; b.px += b.vx * k; b.py += b.vy * k; }
+        for (Puff p : puffs) { p.x += p.vx * k; p.y += p.vy * k; }
+        for (Particle p : parts) { p.x += p.vx * k; p.y += p.vy * k; }
+        for (Bat b : bats) { b.x += b.vx * k; b.y += b.vy * k; }
+        for (Slime sl : slimes) {
+            if (sl instanceof Armadillo) ((Armadillo) sl).shift(k);
+            else if (!sl.grounded) { sl.x += sl.vx * k; sl.y += sl.vy * k; }
+        }
+        bend.shiftMovers(k);
+        for (Sand.Grain g : sand.free) { g.x += g.vx * k; g.y += g.vy * k; }
+        for (Fluid.Drop d : fluid.drops) { d.x += d.vx * k; d.y += d.vy * k; }
+    }
+
     void render(int[] out) {
         buf = out;
         java.util.Arrays.fill(out, 0, gw * gh, 0);
@@ -3594,6 +3647,15 @@ final class World {
         @Override float cx() { return x - D[floor][0] * R0; }
         @Override float cy() { return y - D[floor][1] * R0; }
         float bx, by;                                      // body centre on the rounded path
+        float lbx, lby, lx, ly;                            // ...and where it was last tick
+
+        /** Between ticks: k ticks back along its last step (k <= 0), or forward again. */
+        void shift(float k) {
+            float dbx = (bx - lbx) * k, dby = (by - lby) * k, dx = (x - lx) * k, dy = (y - ly) * k;
+            if (Math.abs(dbx) > 6 || Math.abs(dby) > 6) return;    // (it wrapped round the path)
+            bx += dbx; by += dby; x += dx; y += dy;
+            lbx += dbx; lby += dby; lx += dx; ly += dy;
+        }
 
         @Override boolean shielded() { return state != WALK; }
 
@@ -3682,6 +3744,7 @@ final class World {
                     speed *= 0.85f;
                     if (stT >= 14) { state = WALK; stT = 0; stateLen = 120 + w.rnd.nextInt(160); }
             }
+            lbx = bx; lby = by; lx = x; ly = y;
             p = (p + dir * speed) % L;
             if (p < 0) p += L;
             place(w);

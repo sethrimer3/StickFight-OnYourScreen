@@ -2192,6 +2192,16 @@ final class Bend {
         w.put(Math.round(bx), Math.round(by), si.life % 40 < 3 ? ICE[5] : ICE[4]);
     }
 
+    /** Between ticks (see World.render(out, alpha)): move every flying thing by k ticks of its velocity. */
+    void shiftMovers(float k) {
+        for (IceBolt b : iceBolts) { b.x += b.vx * k; b.y += b.vy * k; }
+        for (Fireball f : fireballs) { f.x += f.vx * k; f.y += f.vy * k; }
+        for (Plasma p : plasma) { p.x += p.vx * k; p.y += p.vy * k; }
+        for (Missile m : missiles) { m.x += m.vx * k; m.y += m.vy * k; }
+        for (Lob l : lobs) { l.x += l.vx * k; l.y += l.vy * k; }
+        for (Glint g : glints) { g.x += g.vx * k; g.y += g.vy * k; }
+    }
+
     /** A new round: every wall, spike, projectile and effect gone. */
     void clearAll() {
         for (Barrier b : barriers) b.dead = true;

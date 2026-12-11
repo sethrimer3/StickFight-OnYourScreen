@@ -117,6 +117,8 @@ final class DesktopSettings {
                 v -> set(Desktop.KEY_RESPAWN, v));
         slider(world, 3, "Stickman vs stickman damage", 1, 20, prefs.get(Desktop.KEY_PVP, Desktop.PVP_DEFAULT_PCT) / 5,
                 v -> v * 5 + "%", v -> set(Desktop.KEY_PVP, v * 5));
+        slider(world, 0, "Time speed", 0, 10, prefs.get(Desktop.KEY_SPEED, 10),
+                v -> v * 10 + "%", v -> set(Desktop.KEY_SPEED, v));
         slider(world, 4, "Max enemies at once", 1, 100, prefs.get(Desktop.KEY_MAX_ENEMIES, 8),
                 v -> String.valueOf(v), v -> set(Desktop.KEY_MAX_ENEMIES, v));
         JCheckBox levels = new JCheckBox("Level ups: kills make them stronger (level shown by the health bar)",
