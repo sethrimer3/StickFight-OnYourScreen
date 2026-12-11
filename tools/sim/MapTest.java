@@ -37,20 +37,25 @@ public class MapTest {
             for (Stick man : game.men) for (int j=0;j<StickBody.N;j++)
                 check(!s.solidAt(man.body.x[j],man.body.y[j]),"joint buried");
             if (level instanceof FloatingIslands) {
-                int core = game.map.crystals.get(0);
-                int surface = core;
-                while (s.cell[surface-s.gw]==Sand.TERRAIN) surface -= s.gw;
-                for (int cut=surface+1;s.cell[cut]==Sand.TERRAIN;cut+=s.gw) s.remove(cut);
+                // cut an island through beside its crystal: the crystal's side stays, the other side falls whole
+                int core = game.map.crystals.get(0), cx = core%s.gw, cy = core/s.gw;
+                int end = cx;
+                while (end>0 && s.cell[cy*s.gw+end-1]==Sand.TERRAIN) end--;
+                check(end<cx-1,"island too small to cut");
+                int cutX = (end+cx)/2;
+                for (int y=0;y<s.gh;y++) if (s.cell[y*s.gw+cutX]==Sand.TERRAIN && Math.abs(y-cy)<s.gh/4) s.remove(y*s.gw+cutX);
                 s.tick();
-                check(s.cell[surface]==Sand.TERRAIN && s.cell[surface+2]==Sand.EMPTY
-                        && s.cell[surface+2+s.gw]==Sand.TERRAIN,"cut beside surviving crystal");
+                check(s.cell[core]==Sand.TERRAIN && s.mat[core]==Sand.M_CRYSTAL,"cut beside surviving crystal");
+                check(s.cell[cy*s.gw+end]!=Sand.TERRAIN && s.topple.bodies.size()==1,"cut-off side falls");
+                // smash a crystal: its whole island falls as one chunk, intact, and lands as terrain again
                 game.replay(12345);
+                core = game.map.crystals.get(0);
                 int count = s.terrainCount;
                 s.remove(core);
                 s.tick();
-                check(s.terrainCount==count-1,"chunk intact in flight");
-                for (int j=0;j<108 && s.looseCount==0;j++) s.tick();
-                check(s.terrainCount<count-1 && s.looseCount>0 && s.terrainCount>0,"island fall");
+                check(s.topple.bodies.size()==1 && s.terrainCount+s.topple.stamped>=count-2,"chunk intact in flight: "+s.topple.bodies.size()+" bodies, "+count+" -> "+s.terrainCount+" + "+s.topple.stamped);
+                for (int j=0;j<50*20 && !s.topple.bodies.isEmpty();j++) s.tick();
+                check(s.topple.bodies.isEmpty() && s.terrainCount>=(count-1)*0.95f && s.topple.settled>=1,"island fall");
             }
             if (level instanceof City) {
                 int window = 0;

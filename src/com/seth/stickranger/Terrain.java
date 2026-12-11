@@ -170,6 +170,15 @@ final class Terrain {
         float thick = Math.max(4, Math.min(w.gh * 0.24f, wid * (0.36f + r.nextFloat() * 0.18f)));
         int a0 = -Math.round(wid / 2), a1 = Math.round(wid / 2);
         float phase = r.nextFloat() * 6.28f;
+        // the gravity crystal that keeps it up: in its heart, its point poking out underneath.
+        // (An anchor: cut a piece off from it and that piece falls. See Topple.)
+        int d0 = Math.max(1, Math.round(thick * (0.85f + 0.15f * (float) Math.sin(phase))));
+        int cw = Math.max(1, Math.round(wid * 0.035f)), tip = 2 + cw;
+        for (int b = -d0 / 2; b >= -d0 - tip; b--) {
+            int half = b >= -d0 ? cw : Math.max(0, cw - (-d0 - b) * cw / tip);
+            if (b < -d0 && -d0 - b >= tip - 1) half = 0;
+            for (int a = -half; a <= half; a++) put(w, s, cx, cy, tx, ty, upX, upY, a, b, Sand.M_CRYSTAL, g, (a + b) & 3);
+        }
         for (int a = a0; a <= a1; a++) {
             float t = a / (wid / 2);
             if (Math.abs(t) > 1) continue;

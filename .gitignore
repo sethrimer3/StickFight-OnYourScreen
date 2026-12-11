@@ -10,5 +10,6 @@ build/
 # headless simulator output
 tools/sim/cls/
 tools/sim/out/
+tools/sim/out_topple/
 *.idsig
 desktop/build/

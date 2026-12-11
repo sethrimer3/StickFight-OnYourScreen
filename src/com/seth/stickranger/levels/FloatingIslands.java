@@ -23,58 +23,5 @@ final class FloatingIslands extends Level {
             m.crystals.add(core);
         }
     }
-
-    // A cut can split several islands in one tick. Flood once from all surviving cores.
-    static void detach(Sand s) {
-        int[] queue = new int[s.terrainCount];
-        boolean[] seen = new boolean[s.cell.length];
-        int n = 0;
-        for (int i : s.w.map.crystals) if (s.cell[i]==TERRAIN && s.mat[i]==M_CRYSTAL) {
-            queue[n++] = i;
-            seen[i] = true;
-        }
-        for (int k=0;k<n;k++) for (int d=0;d<4;d++) {
-            int x = queue[k]%s.gw+DX[d], y = queue[k]/s.gw+DY[d];
-            int i = y*s.gw+x;
-            if (s.in(x,y) && !seen[i] && s.cell[i]==TERRAIN) {
-                seen[i] = true;
-                queue[n++] = i;
-            }
-        }
-        // Move each unsupported component intact until impact, then let the
-        // ordinary loose-rock simulation handle the rubble.
-        for (int start=seen.length-1;start>=0;start--) {
-            if (seen[start] || s.cell[start]!=TERRAIN) continue;
-            seen[start] = true;
-            queue[0] = start;
-            n = 1;
-            boolean landed = false;
-            for (int k=0;k<n;k++) {
-                int below = queue[k]+s.gw;
-                if (below>=seen.length || (s.cell[below]!=EMPTY && s.cell[below]!=TERRAIN)) landed = true;
-                for (int d=0;d<4;d++) {
-                    int x = queue[k]%s.gw+DX[d], y = queue[k]/s.gw+DY[d];
-                    int i = y*s.gw+x;
-                    if (s.in(x,y) && !seen[i] && s.cell[i]==TERRAIN) {
-                        seen[i] = true;
-                        queue[n++] = i;
-                    }
-                }
-            }
-            java.util.Arrays.sort(queue,0,n);
-            for (int k=n-1;k>=0;k--) {
-                int i = queue[k];
-                byte material = s.mat[i], tone = s.tone[i], durability = s.dur[i];
-                s.remove(i);
-                if (landed) {
-                    s.place(i,LOOSE,World.BOTTOM,tone,World.NO_TEAM,0);
-                    s.mat[i] = material;
-                } else {
-                    s.placeTerrain(i%s.gw,i/s.gw+1,material,World.BOTTOM,tone);
-                    s.dur[i+s.gw] = durability;
-                    seen[i+s.gw] = true;
-                }
-            }
-        }
-    }
+    // Crystals are anchors (Sand.ANCHOR): rock cut off from one falls and rolls (Topple).
 }
