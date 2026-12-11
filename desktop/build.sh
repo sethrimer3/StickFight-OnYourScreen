@@ -19,7 +19,7 @@ RUN=()
 if [ "$V" -lt 22 ]; then FLAGS+=(--enable-preview -Xlint:-preview); RUN=(--enable-preview); fi
 
 javac "${FLAGS[@]}" -encoding UTF-8 -d "$OUT/cls" \
-    $S/StickBody.java $S/Stick.java $S/World.java $S/Bend.java $S/Sand.java $S/Fluid.java $S/Terrain.java $S/Topple.java $S/Round.java \
+    $S/StickBody.java $S/Stick.java $S/World.java $S/Bend.java $S/Sand.java $S/Fluid.java $S/Terrain.java $S/Topple.java $S/levels/*.java $S/Round.java \
     desktop/src/com/seth/stickranger/*.java
 cp res/drawable-nodpi/green_slime.png "$OUT/cls/"
 jar --create --file "$OUT/jar/StickRanger.jar" --main-class com.seth.stickranger.Desktop -C "$OUT/cls" .

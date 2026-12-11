@@ -138,8 +138,40 @@ public class MainActivity extends Activity {
         terrain.addView(text("Hills from the sides, drifting islands, grass, flowers, trees and icicles, and now and then "
                 + "a waterfall (hit its spring to stop it). Fire burns, ice melts, blasts break it apart. Steel never breaks. "
                 + "Touch dirt, sand or rock to pick up a clump, drag it about and let go to throw it.", 14, MUTED));
-        chipRow(terrain, "Amount", new String[]{"None", "Some", "Lots"}, null, prefs.getInt(StickService.KEY_TERRAIN, Terrain.SOME),
-                i -> prefs.edit().putInt(StickService.KEY_TERRAIN, i).apply());
+        android.widget.RadioGroup levels = new android.widget.RadioGroup(this);
+        String[] names = Level.names();
+        for (int i=0;i<names.length;i++) {
+            android.widget.RadioButton option = new android.widget.RadioButton(this);
+            option.setId(android.view.View.generateViewId());
+            option.setText(names[i]);
+            option.setTextColor(TEXT);
+            if (i>=Level.FIRST) {
+                LevelIcon icon = new LevelIcon(getResources(),i-Level.FIRST);
+                icon.setBounds(0,0,px(98),px(56));
+                option.setCompoundDrawables(icon,null,null,null);
+                option.setCompoundDrawablePadding(px(8));
+            }
+            levels.addView(option);
+            if (i==prefs.getInt(StickService.KEY_TERRAIN,Terrain.SOME)) option.setChecked(true);
+        }
+        levels.setOnCheckedChangeListener((group,id) -> prefs.edit().putInt(StickService.KEY_TERRAIN,
+                group.indexOfChild(group.findViewById(id))).apply());
+        terrain.addView(levels);
+        android.widget.EditText seed = new android.widget.EditText(this);
+        seed.setHint("Seed shown at bottom left");
+        seed.setTextColor(TEXT);
+        seed.setHintTextColor(MUTED);
+        seed.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        seed.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+        terrain.addView(seed);
+        TextView replay = button("Replay seed",false);
+        replay.setOnClickListener(v -> {
+            World game = PhoneStats.world();
+            if (game == null || game.map == null || seed.length()==0) {
+                seed.setError("Start a named level and enter its seed");
+            } else game.replay(Integer.parseInt(seed.getText().toString()));
+        });
+        terrain.addView(replay);
         chipRow(terrain, "Indestructible", new String[]{"Off", "On"}, null, prefs.getInt(StickService.KEY_TOUGH, 0),
                 i -> prefs.edit().putInt(StickService.KEY_TOUGH, i).apply());
         slider(terrain, "Grab size (Off: terrain ignores touches)", 0, StickService.GRAB_MAX,
@@ -313,6 +345,22 @@ public class MainActivity extends Activity {
     private boolean statsTab;
 
     /** Switch between the Settings and Stats tabs. */
+    static final class LevelIcon extends android.graphics.drawable.BitmapDrawable {
+        final Level.Preview preview;
+        LevelIcon(android.content.res.Resources resources,int index) {
+            super(resources,android.graphics.Bitmap.createBitmap(112,64,android.graphics.Bitmap.Config.ARGB_8888));
+            preview = new Level.Preview(index);
+            setFilterBitmap(false);
+        }
+        @Override public void draw(android.graphics.Canvas canvas) {
+            int tick = (int)(android.os.SystemClock.uptimeMillis()/20);
+            getBitmap().setPixels(preview.frame(tick),0,112,0,0,112,64);
+            super.draw(canvas);
+            if (getCallback() instanceof android.view.View)
+                ((android.view.View)getCallback()).postInvalidateDelayed(100);
+        }
+    }
+
     private void showStats(boolean on) {
         statsTab = on;
         settingsPage.setVisibility(on ? View.GONE : View.VISIBLE);

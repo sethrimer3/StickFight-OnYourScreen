@@ -55,6 +55,20 @@ public class ToppleTest {
                 throw new AssertionError("seed " + seed + ": fresh terrain fell: " + w.sand.topple.made + " bodies, " + before + " -> " + w.sand.terrainCount);
         }
 
+        // ---- every level's maps hold themselves up too ----
+        for (int lv = 0; lv < Level.ALL.length; lv++)
+            for (int seed = 1; seed <= 6; seed++) {
+                World w = new World();
+                w.setManCount(0);
+                w.resize(seed % 2 == 0 ? 192 : 120, seed % 2 == 0 ? 108 : 256);
+                w.setTerrain(Level.FIRST + lv, false);
+                w.replay(seed * 7919);
+                int before = w.sand.terrainCount;
+                for (int t = 0; t < 30; t++) w.tick();
+                if (w.sand.topple.made > 0)
+                    throw new AssertionError(Level.ALL[lv].name + " seed " + seed * 7919 + ": " + w.sand.topple.made + " pieces fell at the start (" + before + " cells)");
+            }
+
         // ---- a top-heavy tower, cut near its foot, falls over ----
         {
             World w = flat(160, 120);

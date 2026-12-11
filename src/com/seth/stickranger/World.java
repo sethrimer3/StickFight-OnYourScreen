@@ -123,6 +123,7 @@ final class World {
     /** Put (or thrown) onto a side, a stickman stays on it and fights his way back if he's knocked off. */
     boolean stayPut = true;
     /** Terrain: Terrain.NONE, SOME or LOTS; tough = nothing breaks, burns or melts. */
+    Level.Map map;
     int terrainMode = Terrain.SOME;
     boolean terrainTough = false;
     long terrainSeed = new java.util.Random().nextLong();
@@ -255,10 +256,43 @@ final class World {
         }
     }
 
+    // Falling rubble or player-built walls may cover the original spawn.
+    // Prefer the original column, then search outward within the play space.
+    int mapSpawn(Stick s) {
+        int origin = map.x[s.slot];
+        for (int offset=0; offset<gw; offset++) {
+            for (int sign=-1; sign<=1; sign+=2) {
+                int x = origin+sign*offset;
+                if (x<map.left+3 || x>=gw-map.left-3) continue;
+                int free = 0;
+                for (int y=map.y[s.slot]; y>=map.top; y--) {
+                    free++;
+                    for (int u=x-3; u<=x+3; u++) {
+                        if (sand.isSolid(y*gw+u)) { free=0; break; }
+                    }
+                    if (free==20) return (y+19)*gw+x;
+                }
+            }
+        }
+        return map.y[s.slot]*gw+origin;
+    }
+
+    void positionOnMap(Stick s) {
+        s.edge = BOTTOM;
+        s.body.reset(map.x[s.slot],map.y[s.slot],0,1);
+        s.attached = true;
+        s.thrown = false;
+    }
+
     /** Fresh stickman standing on edge `e` with his feet at (fx, fy). */
     void spawnMan(Stick s, float fx, float fy, int e) {
         s.clearStuns();
-        if (sand.terrainCount > 0) { float[] p = clearOfTerrain(fx, fy, e); fx = p[0]; fy = p[1]; }   // stand on the hill, not in it
+        if (map != null) {
+            e = BOTTOM;
+            int spawn = mapSpawn(s);
+            fx = spawn%gw;
+            fy = spawn/gw;
+        } else if (sand.terrainCount > 0) { float[] p = clearOfTerrain(fx, fy, e); fx = p[0]; fy = p[1]; }   // stand on the hill, not in it
         s.body.reset(fx, fy, D[e][0], D[e][1]);
         s.body.dragJoint = -1;
         s.team = slotTeam[s.slot];
@@ -335,6 +369,15 @@ final class World {
         src = null;
         if (clock % 50 == 0) for (Stick s : men) sampleStats(s);
         bend.tick();
+        if (map != null) {
+            map.tick(this);
+            for (Stick s : men) if (!s.dead) {
+                StickBody b = s.body;
+                for (int j=0;j<StickBody.N;j++)
+                    if (Math.abs(b.x[j]-b.px[j])+Math.abs(b.y[j]-b.py[j])>.35f)
+                        map.gust(b.x[j],b.y[j],6);
+            }
+        }
         sand.tick();
         src = null;
         fluid.tick();
@@ -1827,6 +1870,12 @@ final class World {
             case RIGHT: s.rayX = maxX; s.rayY = clampF(cy, minC + m, maxY - m); break;
             default: s.rayX = minC; s.rayY = clampF(cy, minC + m, maxY - m);
         }
+        if (map != null) {
+            int spawn = mapSpawn(s);
+            s.rayX = spawn%gw;
+            s.rayY = spawn/gw;
+            s.rayEdge = BOTTOM;
+        }
         StickBody.restPose(s.rayX, s.rayY, D[s.rayEdge][0], D[s.rayEdge][1], s.tx, s.ty);
     }
 
@@ -2317,12 +2366,19 @@ final class World {
         terrainTough = tough;
         if (mode == terrainMode) return;
         terrainMode = mode;
+        if (mode >= Level.FIRST) { newTerrain(); return; }
         regenerateTerrain();
     }
 
     /** A different landscape (same settings). */
     void newTerrain() {
-        terrainSeed = rnd.nextLong();
+        terrainSeed = rnd.nextInt(100000000);
+        regenerateTerrain();
+    }
+
+    void replay(int seed) {
+        if (seed < 0 || seed >= 100000000 || terrainMode < Level.FIRST) return;
+        terrainSeed = seed;
         regenerateTerrain();
     }
 
@@ -2331,7 +2387,18 @@ final class World {
         terrainW = gw;
         terrainH = gh;
         if (sand.cell == null || gw < 20) return;
-        Terrain.generate(this, terrainMode, terrainSeed);
+        map = null;
+        if (terrainMode >= Level.FIRST && gw >= 32 && gh >= 24) {
+            sand.clearAll();
+            fluid.clearAll();
+            map = Level.ALL[terrainMode-Level.FIRST].generate(terrainSeed,gw,gh);
+            java.util.Random texture = new java.util.Random(terrainSeed);
+            for (int i=0;i<map.grid.length;i++) if (map.grid[i]!=0)
+                sand.placeTerrain(i%gw,i/gw,map.grid[i],BOTTOM,texture.nextInt(4));
+            for (Stick s : men) if (!s.dead) positionOnMap(s);
+            return;
+        }
+        Terrain.generate(this, terrainMode >= Level.FIRST ? Terrain.NONE : terrainMode, terrainSeed);
         for (Stick s : men) {
             if (s.dead) continue;
             if (sand.solidAt(s.body.feetX(), s.body.feetY()) || sand.solidAt(s.waistX(), s.waistY()))
@@ -3070,6 +3137,7 @@ final class World {
             put(Math.round(a.x - ux * 5), Math.round(a.y - uy * 5), fade | 0xFFFFFF);
         }
         sand.render();
+        if (map != null) map.render(this);
         fluid.render();
         drawGrabCircle();
         for (Slime s : slimes) s.render(this);
@@ -3111,6 +3179,10 @@ final class World {
         for (Shard sh : shards) {      // white-hot dart, glowing orange behind
             put(Math.round(sh.x), Math.round(sh.y), Bend.FIRE_PAL[4]);
             put(Math.round(sh.x - sh.vx * 0.3f), Math.round(sh.y - sh.vy * 0.3f), Bend.FIRE_PAL[2]);
+        }
+        if (map != null) {
+            drawNumber((int)terrainSeed,1,gh-3,1,0,0,1,0xff101020);
+            drawNumber((int)terrainSeed,0,gh-4,1,0,0,1,0xffffffff);
         }
         round.render();                                  // the scoreboard, "GAME!", the results
     }
@@ -3517,6 +3589,7 @@ final class World {
         bend.clearAll();
         sand.clearAll();
         fluid.clearAll();
+        if (terrainMode >= Level.FIRST) terrainSeed = rnd.nextInt(100000000);
         regenerateTerrain();
         for (Stick s : men) {
             s.resetLevel();

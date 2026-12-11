@@ -58,6 +58,7 @@ final class Topple {
         bodies.clear();
         stamped = 0;
         dirty = false;
+        checkCd = 0;
     }
 
     /** Every body gone (new terrain is being laid). Their grid cells must be wiped by the caller. */
@@ -65,6 +66,7 @@ final class Topple {
         bodies.clear();
         stamped = 0;
         dirty = true;
+        checkCd = 0;
     }
 
     void tick() {
@@ -185,6 +187,7 @@ final class Topple {
         // the sprite: lw x lh local pixels, mat -1 where empty
         int lw, lh;
         byte[] lm, lt, ld;
+        short[] thaw;                        // frozen water keeps thawing while it falls (ticks left, 0: never)
         byte home;                           // which way is down for it
         int count;
         float cmx, cmy;                      // centre of mass in sprite coordinates
@@ -224,6 +227,11 @@ final class Topple {
                 lm[l] = s.mat[i];
                 lt[l] = (byte) (s.tone[i] & ~Sand.FROST);
                 ld[l] = (byte) Math.max(1, s.dur[i]);
+                int th = s.thawLeft(i);
+                if (th > 0) {
+                    if (thaw == null) thaw = new short[lw * lh];
+                    thaw[l] = (short) Math.min(Short.MAX_VALUE, th);
+                }
                 s.lift(i);
             }
             shape();
@@ -359,6 +367,9 @@ final class Topple {
         void step(Topple tp) {
             Sand s = tp.s;
             age++;
+            if (thaw != null)
+                for (int l = 0; l < thaw.length; l++)
+                    if (thaw[l] > 1 && lm[l] == Sand.M_ICE) thaw[l]--;
             if (shapeChanged) shape();
             if (done) return;
             if (count - countSoft() < MIN_CELLS) { crumble(tp); return; }
@@ -499,7 +510,10 @@ final class Topple {
             for (int j = 0; j < placed; j++) {
                 int i = cells[j], l = locs[j];
                 s.placeTerrain(i % s.gw, i / s.gw, lm[l], home, lt[l]);
-                if (s.cell[i] == Sand.TERRAIN) s.dur[i] = ld[l];
+                if (s.cell[i] == Sand.TERRAIN) {
+                    s.dur[i] = ld[l];
+                    if (thaw != null && thaw[l] > 0) s.thawIn(i, thaw[l]);
+                }
             }
             // landed on a floating island: it rides along with it from now on
             for (int j = 0; j < placed && isleId == 0; j++) {
