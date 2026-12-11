@@ -105,10 +105,10 @@ public class MainActivity extends Activity {
             cb.setText(sideNames[e]);
             cb.setTextColor(TEXT);
             cb.setChecked(prefs.getInt(StickService.KEY_EDGE + e, 1) != 0);
-            cb.setOnCheckedChangeListener((b, on) -> {
+            cb.setOnCheckedChangeListener((box, on) -> {
                 int count = 0;
                 for (android.widget.CheckBox x : sideBoxes) if (x.isChecked()) count++;
-                if (count == 0) { b.setChecked(true); return; }      // there's always somewhere to stand
+                if (count == 0) { box.setChecked(true); return; }    // there's always somewhere to stand
                 prefs.edit().putInt(StickService.KEY_EDGE + edge, on ? 1 : 0).apply();
             });
             sideBoxes[e] = cb;
