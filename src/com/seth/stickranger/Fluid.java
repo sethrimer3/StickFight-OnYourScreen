@@ -83,7 +83,7 @@ final class Fluid {
     /** Sand or a wall in this cell? */
     boolean solid(int x, int y) {
         int i = y * gw + x;
-        if (w.sand.cell != null && i < w.sand.cell.length && w.sand.cell[i] != Sand.EMPTY) return true;
+        if (w.sand.cell != null && i < w.sand.cell.length && w.sand.isSolid(i)) return true;
         return !w.bend.barriers.isEmpty() && w.bend.blockerAt(x, y, World.NO_TEAM) != null;
     }
 
@@ -140,6 +140,7 @@ final class Fluid {
     boolean heat(float x, float y, float r) { return heat(x, y, r, true); }
 
     boolean heat(float x, float y, float r, boolean drops) {
+        w.sand.heat(x, y, r);                       // grass and wood catch fire, ice melts
         int cx = Math.round(x), cy = Math.round(y), ri = (int) Math.ceil(r);
         boolean any = false;
         for (int oy = -ri; oy <= ri; oy++)
@@ -216,6 +217,7 @@ final class Fluid {
                 }
             }
             if (rnd.nextInt(6) == 0) flicker(x, y, e);
+            if (rnd.nextInt(8) == 0) w.sand.heat(x + DX[e], y + DY[e], 1);   // embers set what they lie on alight
             return fall(i, x, y, e, false);
         }
         if (t == WATER) return fall(i, x, y, e, true);
@@ -272,6 +274,7 @@ final class Fluid {
                 return -1;
             }
         }
+        if (rnd.nextInt(12) == 0) w.sand.heat(x, y, 1);   // flames catch what they lick
         if (rnd.nextInt(5) == 0) return i;               // a flicker in place
         int ux = -DX[e], uy = -DY[e], tx = TX[e], ty = TY[e];
         int s = rnd.nextBoolean() ? 1 : -1;

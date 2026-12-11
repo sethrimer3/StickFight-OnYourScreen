@@ -120,7 +120,12 @@ final class World {
     /** Which sides of the screen stickmen may use (BOTTOM, RIGHT, TOP, LEFT). */
     final boolean[] edgeOn = {true, true, true, true};
     /** Put (or thrown) onto a side, a stickman stays on it and fights his way back if he's knocked off. */
-    boolean stayPut = true;    // game speed, 0..1: the host feeds ticks this much slower and draws in between
+    boolean stayPut = true;
+    /** Terrain: Terrain.NONE, SOME or LOTS; tough = nothing breaks, burns or melts. */
+    int terrainMode = Terrain.SOME;
+    boolean terrainTough = false;
+    long terrainSeed = new java.util.Random().nextLong();
+    private int terrainW = -1, terrainH = -1;    // game speed, 0..1: the host feeds ticks this much slower and draws in between
     final boolean[] slotActive = {true, false, false, false};   // which of the four stickmen are out
     int respawnTicks = 250;  // 0 = no respawning
     float pvpMult = 0.1f;    // damage multiplier when a stickman hits a stickman
@@ -173,6 +178,7 @@ final class World {
         maxY = gh - 2;
         sand.resize(gw, gh);
         fluid.resize(gw, gh);
+        if (gw != terrainW || gh != terrainH) regenerateTerrain();
         for (Stick m : men) if (m.anyStun()) m.clearStuns();   // ice and stone don't survive the walls moving
         syncMen();
     }
@@ -246,6 +252,7 @@ final class World {
     /** Fresh stickman standing on edge `e` with his feet at (fx, fy). */
     void spawnMan(Stick s, float fx, float fy, int e) {
         s.clearStuns();
+        if (sand.terrainCount > 0) { float[] p = clearOfTerrain(fx, fy, e); fx = p[0]; fy = p[1]; }   // stand on the hill, not in it
         s.body.reset(fx, fy, D[e][0], D[e][1]);
         s.body.dragJoint = -1;
         s.team = slotTeam[s.slot];
@@ -2283,10 +2290,46 @@ final class World {
     }
 
     void setEdge(int e, boolean on) {
+        if (edgeOn[e] == on) return;
         edgeOn[e] = on;
         boolean any = false;
         for (boolean b : edgeOn) any |= b;
         if (!any) edgeOn[BOTTOM] = true;                 // there's always somewhere to stand
+        regenerateTerrain();                             // hills grow from the sides that are on
+    }
+
+    // ================= terrain =================
+    void setTerrain(int mode, boolean tough) {
+        terrainTough = tough;
+        if (mode == terrainMode) return;
+        terrainMode = mode;
+        regenerateTerrain();
+    }
+
+    /** A different landscape (same settings). */
+    void newTerrain() {
+        terrainSeed = rnd.nextLong();
+        regenerateTerrain();
+    }
+
+    /** Lay the landscape down again for this size; anyone now inside a hill is lifted out on top. */
+    void regenerateTerrain() {
+        terrainW = gw;
+        terrainH = gh;
+        if (sand.cell == null || gw < 20) return;
+        Terrain.generate(this, terrainMode, terrainSeed);
+        for (Stick s : men) {
+            if (s.dead) continue;
+            if (sand.solidAt(s.body.feetX(), s.body.feetY()) || sand.solidAt(s.waistX(), s.waistY()))
+                spawnMan(s, s.body.feetX(), s.body.feetY(), s.edge);
+        }
+    }
+
+    /** From (fx, fy), up (away from edge e) until clear of terrain: where a stickman can stand. */
+    float[] clearOfTerrain(float fx, float fy, int e) {
+        int k = 0;
+        while (k < 60 && (sand.solidAt(fx - D[e][0] * k, fy - D[e][1] * k) || sand.solidAt(fx - D[e][0] * (k + 8), fy - D[e][1] * (k + 8)))) k++;
+        return new float[]{fx - D[e][0] * k, fy - D[e][1] * k};
     }
 
     /** Plain shurikens have 3 or 4 points; the exploding kind 3 to 5. */
@@ -3381,6 +3424,7 @@ final class World {
         bend.clearAll();
         sand.clearAll();
         fluid.clearAll();
+        regenerateTerrain();
         for (Stick s : men) {
             s.resetLevel();
             s.resetStats();

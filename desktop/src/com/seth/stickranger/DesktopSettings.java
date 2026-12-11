@@ -126,6 +126,25 @@ final class DesktopSettings {
         sides.add(stay, full(2));
         add(screenPage, sides);
 
+        JPanel terrain = section("Terrain");
+        JComboBox<String> amount = combo(new String[]{"None", "Some", "Lots"}, prefs.get(Desktop.KEY_TERRAIN, Terrain.SOME));
+        amount.addActionListener(e -> set(Desktop.KEY_TERRAIN, amount.getSelectedIndex()));
+        row(terrain, 0, "Amount", amount);
+        JCheckBox tough = new JCheckBox("Indestructible: nothing burns, breaks, melts or gets trampled",
+                prefs.get(Desktop.KEY_TOUGH, 0) != 0);
+        tough.addActionListener(e -> set(Desktop.KEY_TOUGH, tough.isSelected() ? 1 : 0));
+        terrain.add(tough, full(1));
+        JButton fresh = new JButton("New landscape");
+        fresh.setToolTipText("Hills, islands and plants laid out differently (and any damage repaired)");
+        fresh.addActionListener(e -> d.world.newTerrain());
+        JPanel freshRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        freshRow.add(fresh);
+        terrain.add(freshRow, full(2));
+        terrain.add(textBlock("Hills grow from the sides that are on, islands float in the middle, with grass, flowers, trees, "
+                + "icicles and the odd steel ledge. Fire burns grass and wood, ice melts and water freezes, and blasts, blades "
+                + "and shots break dirt and rock into falling debris. Steel never breaks."), full(3));
+        add(screenPage, terrain);
+
         JPanel time = section("Time");
         slider(time, 0, "Time speed", 0, 10, prefs.get(Desktop.KEY_SPEED, 10),
                 v -> v * 10 + "%", v -> set(Desktop.KEY_SPEED, v));

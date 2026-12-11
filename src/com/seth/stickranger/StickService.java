@@ -40,10 +40,12 @@ public class StickService extends Service implements SensorEventListener, Choreo
     static final String ACTION_SLIME = "com.seth.stickranger.SLIME";
     static final String ACTION_BAT = "com.seth.stickranger.BAT";
     static final String ACTION_RESET = "com.seth.stickranger.RESET";
+    static final String ACTION_TERRAIN = "com.seth.stickranger.TERRAIN";
     static final String PREFS = "stick", KEY_COUNT = "count", KEY_SPAWN = "spawnMult",
             KEY_RESPAWN = "respawnIdx", KEY_TEAM = "team", KEY_PVP = "pvpPct",
             KEY_MELEE = "melee", KEY_RANGED = "ranged", KEY_CLASS = "class", KEY_LEVELS = "levels", KEY_MAX_ENEMIES = "maxEnemies",
-            KEY_ACTIVE = "active", KEY_SPEED = "speed", KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut";
+            KEY_ACTIVE = "active", KEY_SPEED = "speed", KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut",
+            KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough";
     static final int PVP_DEFAULT_PCT = 10;
     /** Respawn delay choices in seconds; 0 = never. */
     static final int[] RESPAWN_SECONDS = {0, 3, 5, 10, 20, 30, 60};
@@ -96,6 +98,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         if (ACTION_SLIME.equals(a)) world.spawnSlime();
         if (ACTION_BAT.equals(a)) world.spawnBat();
         if (ACTION_RESET.equals(a)) world.resetRound();
+        if (ACTION_TERRAIN.equals(a)) world.newTerrain();
         return START_STICKY;
     }
 
@@ -140,6 +143,7 @@ public class StickService extends Service implements SensorEventListener, Choreo
         world.timeScale = Math.max(0, Math.min(10, prefs.getInt(KEY_SPEED, 10))) / 10f;
         for (int e = 0; e < 4; e++) world.setEdge(e, prefs.getInt(KEY_EDGE + e, 1) != 0);
         world.stayPut = prefs.getInt(KEY_STAYPUT, 1) != 0;
+        world.setTerrain(Math.max(0, Math.min(2, prefs.getInt(KEY_TERRAIN, Terrain.SOME))), prefs.getInt(KEY_TOUGH, 0) != 0);
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.getInt(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.getInt(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;

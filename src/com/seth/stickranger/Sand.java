@@ -21,7 +21,21 @@ import com.seth.stickranger.World.Slime;
  * knocks grains out of the grid and sends them flying.
  */
 final class Sand {
-    static final byte EMPTY = 0, LOOSE = 1, HELD = 2;
+    static final byte EMPTY = 0, LOOSE = 1, HELD = 2, TERRAIN = 3;
+
+    // ---- terrain materials (mat[] of a TERRAIN cell; LOOSE debris keeps its material too) ----
+    static final byte M_SAND = 0, M_DIRT = 1, M_GRASS = 2, M_ROCK = 3, M_WOOD = 4, M_LEAF = 5, M_BLADE = 6,
+            M_STEM = 7, M_FLOWER = 8, M_ICE = 9, M_STEEL = 10, M_ASH = 11;
+    /** Hits each takes before breaking (0: never). */
+    static final int[] DURABILITY = {1, 2, 2, 6, 4, 1, 1, 1, 1, 3, 0, 1};
+    static final boolean[] BURNS = {false, false, true, false, true, true, true, true, true, false, false, false};
+    /** Soft: grass blades and flowers. Nothing collides with them; they're trampled, burnt or crushed. */
+    static final boolean[] SOFT = {false, false, false, false, false, false, true, true, true, false, false, false};
+    /** How long it burns (ticks) before it's burnt out. */
+    static final int[] BURN_TIME = {0, 0, 40, 0, 220, 50, 18, 25, 20, 0, 0, 0};
+    /** Chance a burning neighbour catches it, each tick. */
+    static final float[] CATCH = {0, 0, 0.035f, 0, 0.012f, 0.05f, 0.12f, 0.08f, 0.1f, 0, 0, 0};
+    static final byte FROST = 0x20;          // tone flag: frozen plant, brittle
     static final int FREE = 0, BOUND = 1, FLY = 2;
     static final int MAX_FREE = 1800;
     static final byte ROCKY = 0x10;          // tone flag: grain came from packed earth (gravel colors)
@@ -31,7 +45,11 @@ final class Sand {
     final World w;
     final Random rnd;
     int gw, gh;
-    byte[] cell, home, tone, team, still;
+    byte[] cell, home, tone, team, still, mat, dur;
+    short[] burnT;
+    int[] burnList = new int[256], thawList = new int[256];
+    short[] thawT;
+    int burnN, thawN, terrainCount;
     short[] hold;
     boolean[] inActive;
     int[] active = new int[4096], next = new int[4096];
@@ -54,6 +72,8 @@ final class Sand {
         int n = W * H;
         cell = new byte[n]; home = new byte[n]; tone = new byte[n]; team = new byte[n]; still = new byte[n];
         hold = new short[n];
+        mat = new byte[n]; dur = new byte[n]; burnT = new short[n]; thawT = new short[n];
+        burnN = thawN = terrainCount = 0;
         inActive = new boolean[n];
         activeN = 0;
         heldN = 0;
@@ -68,6 +88,7 @@ final class Sand {
         gw = gh = -1;
         resize(w0, h0);
     }
+    // (World.resetRound lays the terrain down again afterwards)
 
     boolean in(int x, int y) { return x >= 0 && y >= 0 && x < gw && y < gh; }
 
@@ -84,6 +105,7 @@ final class Sand {
         tone[i] = tn;
         team[i] = (byte) tm;
         still[i] = 0;
+        mat[i] = M_SAND;
         if (state == LOOSE) { looseCount++; activate(i); }
         else {
             heldCount++;
@@ -96,7 +118,9 @@ final class Sand {
     void remove(int i) {
         if (cell[i] == LOOSE) looseCount--;
         else if (cell[i] == HELD) heldCount--;
+        else if (cell[i] == TERRAIN) terrainCount--;
         cell[i] = EMPTY;
+        burnT[i] = 0;
         wakeAround(i);
     }
 
@@ -122,8 +146,25 @@ final class Sand {
     /** Solid to something on `tm`'s team? (A team's own packed walls let its shots through.) */
     boolean solidFor(float x, float y, int tm) {
         int i = idx(x, y);
-        if (i < 0 || cell[i] == EMPTY) return false;
+        if (i < 0 || !isSolid(i)) return false;
         return !(cell[i] == HELD && tm != World.NO_TEAM && team[i] == tm);
+    }
+
+    /** Anything there that things bump into (soft grass and flowers aren't). */
+    boolean isSolid(int i) { return cell[i] != EMPTY && !(cell[i] == TERRAIN && SOFT[mat[i]]); }
+
+    boolean isSoft(int i) { return cell[i] == TERRAIN && SOFT[mat[i]]; }
+
+    boolean solidAt(float x, float y) {
+        int i = idx(x, y);
+        return i >= 0 && isSolid(i);
+    }
+
+    /** Can a falling grain go here? Empty, or a flower it crushes. */
+    private boolean open(int j) {
+        if (cell[j] == EMPTY) return true;
+        if (isSoft(j) && !w.terrainTough) { remove(j); return true; }
+        return false;
     }
 
     // ============================================================ simulation
@@ -131,6 +172,8 @@ final class Sand {
         if (gw == 0) return;
         stepLoose();
         stepHeld();
+        if (burnN > 0) stepBurning();
+        if (thawN > 0) stepThaw();
         erode();
         for (int i = ctls.size() - 1; i >= 0; i--) {
             Ctl c = ctls.get(i);
@@ -170,19 +213,19 @@ final class Sand {
         int x = i % gw, y = i / gw, e = home[i];
         int dx = DX[e], dy = DY[e], tx = TX[e], ty = TY[e];
         int nx = x + dx, ny = y + dy;
-        if (in(nx, ny) && cell[ny * gw + nx] == EMPTY) return move(i, ny * gw + nx);
+        if (in(nx, ny) && open(ny * gw + nx)) return move(i, ny * gw + nx);
         int s = rnd.nextBoolean() ? 1 : -1;
         for (int k = 0; k < 2; k++, s = -s) {
             int sx = x + tx * s, sy = y + ty * s;
             int ddx = nx + tx * s, ddy = ny + ty * s;
-            if (in(ddx, ddy) && cell[ddy * gw + ddx] == EMPTY && in(sx, sy) && cell[sy * gw + sx] == EMPTY)
+            if (in(ddx, ddy) && in(sx, sy) && !isSolid(sy * gw + sx) && open(ddy * gw + ddx))
                 return move(i, ddy * gw + ddx);
         }
         return i;
     }
 
     private int move(int from, int to) {
-        cell[to] = cell[from]; home[to] = home[from]; tone[to] = tone[from]; team[to] = team[from];
+        cell[to] = cell[from]; home[to] = home[from]; tone[to] = tone[from]; team[to] = team[from]; mat[to] = mat[from];
         cell[from] = EMPTY;
         return to;
     }
@@ -260,7 +303,7 @@ final class Sand {
                     g.vx *= 0.7f; g.vy *= 0.7f;
                     break;
                 }
-                if (cell[cy * gw + cx] != EMPTY) {
+                if (isSolid(cy * gw + cx)) {
                     // landed on sand: lose most of the speed, skitter a little
                     g.vx = -g.vx * 0.15f + (rnd.nextFloat() - 0.5f) * 0.4f;
                     g.vy = -g.vy * 0.15f + (rnd.nextFloat() - 0.5f) * 0.4f;
@@ -273,9 +316,12 @@ final class Sand {
             if (!in(cx, cy)) { cx = Math.max(0, Math.min(gw - 1, cx)); cy = Math.max(0, Math.min(gh - 1, cy)); g.x = cx; g.y = cy; }
             int i = cy * gw + cx;
             int bx = cx + DX[g.home], by = cy + DY[g.home];
-            boolean supported = !in(bx, by) || cell[by * gw + bx] != EMPTY;
+            boolean supported = !in(bx, by) || isSolid(by * gw + bx);
             if ((supported && Math.hypot(g.vx, g.vy) < 1.1f) || g.age > 400) {
-                if (cell[i] == EMPTY && !(g.sink && rnd.nextFloat() < 0.75f)) place(i, LOOSE, g.home, (byte) (g.tone & ~0), World.NO_TEAM, 0);
+                if (open(i) && !(g.sink && rnd.nextFloat() < 0.75f)) {
+                    place(i, LOOSE, g.home, (byte) (g.tone & ~0), World.NO_TEAM, 0);
+                    mat[i] = g.mat;
+                }
                 free.remove(k);
             }
         }
@@ -284,6 +330,8 @@ final class Sand {
     // ============================================================ hitting sand
     /** Turn a grid grain into a flying one. */
     void toGrain(int i, float vx, float vy) {
+        if (cell[i] == TERRAIN) { hitTerrain(i, vx, vy); return; }
+        byte m = mat[i];
         byte t = tone[i];
         if (cell[i] == HELD) t |= ROCKY;
         int e = home[i];
@@ -294,6 +342,7 @@ final class Sand {
         g.vx = vx; g.vy = vy;
         g.home = (byte) e;
         g.tone = t;
+        g.mat = m;
         free.add(g);
     }
 
@@ -340,7 +389,7 @@ final class Sand {
 
     /** A blade or limb sweeping through: bat away every grain on the line, along its motion. */
     void swipe(float x0, float y0, float x1, float y1, float vx, float vy, int tm) {
-        if (looseCount + heldCount == 0) return;
+        if (looseCount + heldCount + terrainCount == 0) return;
         int n = Math.max(1, (int) Math.ceil(Math.hypot(x1 - x0, y1 - y0)));
         for (int k = 0; k <= n; k++) {
             float t = k / (float) n;
@@ -356,7 +405,7 @@ final class Sand {
      * stand on piles and walls, and a spike growing under him lifts him).
      */
     void collideMan(Stick s) {
-        if (looseCount + heldCount == 0 || s.dead) return;
+        if (looseCount + heldCount + terrainCount == 0 || s.dead) return;
         StickBody b = s.body;
         for (int j = 0; j < StickBody.N; j++) {
             if (j == b.dragJoint || b.pinned[j]) continue;
@@ -364,6 +413,14 @@ final class Sand {
             if (i < 0 || cell[i] == EMPTY) continue;
             float vx = b.x[j] - b.px[j], vy = b.y[j] - b.py[j];
             float sp = (float) Math.hypot(vx, vy);
+            if (burnT[i] > 0 && s.burnCd <= 0) {              // walking into burning grass or wood
+                s.burnCd = 20;
+                w.hurtMan(s, -World.D[s.edge][0] * 0.4f, -World.D[s.edge][1] * 0.4f, 1, false, false);
+            }
+            if (isSoft(i)) {                                    // grass and flowers: he walks through, trampling some
+                if (!w.terrainTough && sp > 0.5f && rnd.nextFloat() < 0.2f) breakCell(i, vx * 0.5f, vy * 0.5f);
+                continue;
+            }
             if (cell[i] == LOOSE && sp > 1.1f) {
                 int e = home[i];
                 toGrain(i, vx * 0.9f - DX[e] * 0.8f + (rnd.nextFloat() - 0.5f) * 0.6f,
@@ -376,7 +433,7 @@ final class Sand {
             boolean out = false;
             for (int k = 1; k <= 5 && !out; k++) {
                 int nx = cx + ux * k, ny = cy + uy * k;
-                if (!in(nx, ny) || cell[ny * gw + nx] == EMPTY) {
+                if (!in(nx, ny) || !isSolid(ny * gw + nx)) {
                     float vu = vx * ux + vy * uy;
                     float nvx = vx - (vu < 0 ? vu * ux : 0), nvy = vy - (vu < 0 ? vu * uy : 0);
                     b.x[j] = nx; b.y[j] = ny;
@@ -391,6 +448,248 @@ final class Sand {
             b.contacts[s.edge]++;
             b.airborne = 0;
         }
+    }
+
+    // ============================================================ terrain
+    /** Lay down a terrain cell (hills, islands, plants...) of material m, belonging to surface e. */
+    void placeTerrain(int x, int y, byte m, int e, int tn) {
+        if (!in(x, y)) return;
+        int i = y * gw + x;
+        if (cell[i] != EMPTY) return;
+        cell[i] = TERRAIN;
+        mat[i] = m;
+        home[i] = (byte) e;
+        tone[i] = (byte) tn;
+        team[i] = (byte) World.NO_TEAM;
+        dur[i] = (byte) DURABILITY[m];
+        burnT[i] = 0;
+        terrainCount++;
+    }
+
+    /** Wipe all terrain (and its fires and thawing ice), keeping sand. */
+    void clearTerrain() {
+        if (cell == null) return;
+        for (int i = 0; i < cell.length; i++) if (cell[i] == TERRAIN || (cell[i] == LOOSE && mat[i] != M_SAND)) remove(i);
+        burnN = thawN = 0;
+    }
+
+    /** Something hit a terrain cell: it takes damage, and breaks when it's had enough (steel never does). */
+    void hitTerrain(int i, float vx, float vy) {
+        byte m = mat[i];
+        if (w.terrainTough || m == M_STEEL) return;
+        if (SOFT[m]) { breakCell(i, vx, vy); return; }
+        if ((tone[i] & FROST) != 0 || --dur[i] <= 0) breakCell(i, vx, vy);
+    }
+
+    /** A terrain cell breaks: into falling debris of its own stuff, petals, or (ice) water. */
+    void breakCell(int i, float vx, float vy) {
+        byte m = mat[i], tn = tone[i];
+        int e = home[i], x = i % gw, y = i / gw;
+        remove(i);
+        if (m == M_ICE) {
+            w.fluid.drop(x, y, vx * 0.3f, vy * 0.3f, Fluid.WATER, e, World.NO_TEAM);
+            sparkle(x, y, Bend.ICE[4]);
+            return;
+        }
+        if (SOFT[m] || m == M_LEAF) {
+            sparkle(x, y, m == M_FLOWER ? flowerColor(tn) : m == M_LEAF ? LEAF_PAL[0] : GRASS_PAL[1]);
+            return;
+        }
+        if (free.size() >= MAX_FREE) return;
+        Grain g = new Grain();
+        g.x = x; g.y = y;
+        g.vx = vx + (rnd.nextFloat() - 0.5f) * 0.6f; g.vy = vy + (rnd.nextFloat() - 0.5f) * 0.6f;
+        g.home = (byte) e;
+        g.mat = m == M_GRASS ? M_DIRT : m;
+        g.tone = (byte) (tn & 3);
+        free.add(g);
+    }
+
+    private void sparkle(float x, float y, int color) {
+        World.Particle p = new World.Particle();
+        p.x = x; p.y = y;
+        p.vx = (rnd.nextFloat() - 0.5f) * 1.2f; p.vy = (rnd.nextFloat() - 0.5f) * 1.2f;
+        p.gx = 0; p.gy = 0.05f;
+        p.color = color;
+        p.life = 14 + rnd.nextInt(10);
+        w.parts.add(p);
+    }
+
+    /** Heat at (x, y): burnable terrain may catch fire, ice may melt. (Fire, flames, fireballs, lightning.) */
+    void heat(float x, float y, float r) {
+        if (terrainCount == 0 || w.terrainTough) return;
+        int ri = (int) Math.ceil(r), cx = Math.round(x), cy = Math.round(y);
+        for (int oy = -ri; oy <= ri; oy++)
+            for (int ox = -ri; ox <= ri; ox++) {
+                int px = cx + ox, py = cy + oy;
+                if (!in(px, py)) continue;
+                int i = py * gw + px;
+                if (cell[i] != TERRAIN) continue;
+                byte m = mat[i];
+                if (BURNS[m] && burnT[i] == 0 && rnd.nextFloat() < 0.3f) ignite(i);
+                else if (m == M_ICE && rnd.nextFloat() < 0.25f) melt(i);
+            }
+    }
+
+    void ignite(int i) {
+        if (w.terrainTough || cell[i] != TERRAIN || !BURNS[mat[i]] || burnT[i] > 0) return;
+        tone[i] &= ~FROST;
+        burnT[i] = (short) (BURN_TIME[mat[i]] * (0.7f + rnd.nextFloat() * 0.6f));
+        if (burnN == burnList.length) burnList = java.util.Arrays.copyOf(burnList, burnN * 2);
+        burnList[burnN++] = i;
+    }
+
+    /** Ice turning back into water. */
+    void melt(int i) {
+        if (cell[i] != TERRAIN || mat[i] != M_ICE) return;
+        int e = home[i], x = i % gw, y = i / gw;
+        remove(i);
+        w.fluid.place(x, y, Fluid.WATER, e, 180 + rnd.nextInt(160), World.NO_TEAM, null);
+    }
+
+    /**
+     * Cold at (x, y): water there freezes into ice (which thaws again after a
+     * while), and plants frost over and turn brittle.
+     */
+    void freeze(float x, float y, float r) {
+        if (cell == null) return;
+        int ri = (int) Math.ceil(r), cx = Math.round(x), cy = Math.round(y);
+        for (int oy = -ri; oy <= ri; oy++)
+            for (int ox = -ri; ox <= ri; ox++) {
+                if (ox * ox + oy * oy > r * r + 0.5f) continue;
+                int px = cx + ox, py = cy + oy;
+                if (!in(px, py)) continue;
+                int i = py * gw + px;
+                Fluid f = w.fluid;
+                if (f.type != null && f.type[i] == Fluid.WATER && cell[i] == EMPTY) {
+                    int e = f.home[i];
+                    f.type[i] = Fluid.NONE;
+                    placeTerrain(px, py, M_ICE, e, rnd.nextInt(3));
+                    thawT[i] = (short) (450 + rnd.nextInt(400));
+                    if (thawN == thawList.length) thawList = java.util.Arrays.copyOf(thawList, thawN * 2);
+                    thawList[thawN++] = i;
+                } else if (cell[i] == TERRAIN && BURNS[mat[i]]) {
+                    burnT[i] = 0;                                // a fire there goes out
+                    if (!w.terrainTough) tone[i] |= FROST;
+                }
+            }
+    }
+
+    private void stepThaw() {
+        int k = 0;
+        for (int j = 0; j < thawN; j++) {
+            int i = thawList[j];
+            if (cell[i] != TERRAIN || mat[i] != M_ICE) continue;
+            if (--thawT[i] <= 0) { melt(i); continue; }
+            thawList[k++] = i;
+        }
+        thawN = k;
+    }
+
+    /** Burning terrain: flames lick off it, fire spreads to what's next to it, water puts it out. */
+    private void stepBurning() {
+        int k = 0;
+        Fluid f = w.fluid;
+        for (int j = 0; j < burnN; j++) {
+            int i = burnList[j];
+            if (cell[i] != TERRAIN || burnT[i] <= 0) continue;
+            int x = i % gw, y = i / gw;
+            boolean wet = false;
+            for (int d = 0; d < 4 && !wet; d++) {
+                int nx = x + DX[d], ny = y + DY[d];
+                wet = in(nx, ny) && f.type != null && f.type[ny * gw + nx] == Fluid.WATER;
+            }
+            if (wet) {                                           // doused: steam, and the fire's out
+                burnT[i] = 0;
+                f.steam(x, y, 1, home[i]);
+                continue;
+            }
+            if (rnd.nextInt(5) == 0) f.flames(x, y, 1, 0, 0, 0.2f, home[i]);
+            for (int oy = -1; oy <= 1; oy++)
+                for (int ox = -1; ox <= 1; ox++) {
+                    int nx = x + ox, ny = y + oy;
+                    if ((ox == 0 && oy == 0) || !in(nx, ny)) continue;
+                    int n = ny * gw + nx;
+                    if (cell[n] == TERRAIN) {
+                        byte m = mat[n];
+                        if (BURNS[m] && burnT[n] == 0 && rnd.nextFloat() < CATCH[m]) ignite(n);
+                        else if (m == M_ICE && rnd.nextFloat() < 0.02f) melt(n);
+                    }
+                }
+            if (--burnT[i] <= 0) { burnOut(i); continue; }
+            burnList[k++] = i;
+        }
+        burnN = k;
+    }
+
+    /** It's burnt: grass leaves scorched dirt, wood falls as ash, plants are gone. */
+    private void burnOut(int i) {
+        byte m = mat[i];
+        if (m == M_GRASS) { mat[i] = M_DIRT; dur[i] = (byte) DURABILITY[M_DIRT]; tone[i] = (byte) 3; return; }
+        int e = home[i];
+        remove(i);
+        if ((m == M_WOOD && rnd.nextFloat() < 0.6f) || rnd.nextFloat() < 0.15f) {
+            place(i, LOOSE, e, (byte) rnd.nextInt(2), World.NO_TEAM, 0);
+            mat[i] = M_ASH;
+        }
+    }
+
+    // ---- colours ----
+    static final int[] DIRT_PAL = {0xFF6B4A2B, 0xFF7E5834, 0xFF5C3F25, 0xFF4A3A2C, 0xFF94693F};
+    static final int[] GRASS_PAL = {0xFF2BA45A, 0xFF3BB868, 0xFF5EE885, 0xFF238A4A};
+    static final int[] STONE_PAL = {0xFF6E6E78, 0xFF84848F, 0xFF5A5A64, 0xFF9A9AA6};
+    static final int[] WOOD_PAL = {0xFF9A7040, 0xFFB8894F, 0xFF7E5A33, 0xFFCAA16A};
+    static final int[] LEAF_PAL = {0xFF2E8B45, 0xFF3FA055, 0xFF25703A, 0xFF52B868};
+    static final int[] ICE_PAL = {0xFF8FD0F6, 0xFFADE0FF, 0xFF7CC0EC, 0xFFD4F2FF};
+    static final int[] STEEL_PAL = {0xFF9AA8B6, 0xFF7C8A98, 0xFF8A98A6, 0xFFB8C4D0};
+    static final int[] ASH_PAL = {0xFF3C3632, 0xFF524A44, 0xFF2E2A27, 0xFF605852};
+    static final int[] PETALS = {0xFFFF6FA8, 0xFFFFE066, 0xFF8FB8FF, 0xFFFF8A4A, 0xFFF4F4F8, 0xFFC08AFF};
+
+    static int flowerColor(int tn) { return (tn & 7) == 7 ? 0xFFFFD84A : PETALS[(tn & 7) % PETALS.length]; }
+
+    /** A terrain (or terrain-debris) cell's colour; `top` when nothing's above it. */
+    int terrainColor(int i, boolean top) {
+        byte m = mat[i];
+        int v = tone[i] & 3;
+        if (burnT[i] > 0) {
+            int f = (i * 7 + w.clock / 2) % 5;
+            return Bend.FIRE_PAL[f < 2 ? 2 : f < 4 ? 3 : 4];
+        }
+        int c;
+        switch (m) {
+            case M_DIRT: c = (tone[i] & 3) == 3 ? DIRT_PAL[3] : DIRT_PAL[top ? 4 : v % 3]; break;
+            case M_GRASS: c = GRASS_PAL[top ? 2 : v % 2 == 0 ? 0 : 3]; break;
+            case M_ROCK: c = STONE_PAL[top ? 3 : v % 3]; break;
+            case M_WOOD: c = WOOD_PAL[top ? 3 : v % 3]; break;
+            case M_LEAF: c = LEAF_PAL[top ? 3 : v % 3]; break;
+            case M_BLADE: c = GRASS_PAL[v % 2 == 0 ? 1 : 2]; break;
+            case M_STEM: c = GRASS_PAL[3]; break;
+            case M_FLOWER: c = flowerColor(tone[i]); break;
+            case M_ICE: c = ICE_PAL[top ? 3 : v % 3]; break;
+            case M_STEEL: c = (i % 5 == 0 && (i / gw) % 3 == 0) ? STEEL_PAL[3] : STEEL_PAL[top ? 3 : v % 3]; break;
+            case M_ASH: c = ASH_PAL[top ? 3 : v % 3]; break;
+            default: c = color(false, tone[i], top);
+        }
+        if ((tone[i] & FROST) != 0) c = mix(c, 0xFFD4F2FF, 0.55f);   // frosted over
+        return c;
+    }
+
+    static int grainColor(Grain g) {
+        int v = g.tone & 3;
+        switch (g.mat) {
+            case M_DIRT: return DIRT_PAL[v % 3];
+            case M_ROCK: return STONE_PAL[v % 3];
+            case M_WOOD: return WOOD_PAL[v % 3];
+            case M_ASH: return ASH_PAL[v % 3];
+            default: return DIRT_PAL[0];
+        }
+    }
+
+    static int mix(int a, int b, float k) {
+        int r = Math.round(((a >> 16) & 255) * (1 - k) + ((b >> 16) & 255) * k);
+        int g = Math.round(((a >> 8) & 255) * (1 - k) + ((b >> 8) & 255) * k);
+        int bl = Math.round((a & 255) * (1 - k) + (b & 255) * k);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 
     // ============================================================ bending
@@ -555,7 +854,7 @@ final class Sand {
     /** Every grain is one pixel: packed earth in rock tones, loose sand in sand tones, lit where it faces up. */
     void render() {
         if (gw == 0) return;
-        if (looseCount + heldCount > 0) {
+        if (looseCount + heldCount + terrainCount > 0) {
             for (int y = 0; y < gh; y++) {
                 int row = y * gw;
                 for (int x = 0; x < gw; x++) {
@@ -563,12 +862,14 @@ final class Sand {
                     if (c == EMPTY) continue;
                     int i = row + x, e = home[i];
                     int ux = x - DX[e], uy = y - DY[e];
-                    boolean top = !in(ux, uy) || cell[uy * gw + ux] == EMPTY;
-                    w.put(x, y, color(c == HELD, tone[i], top));
+                    boolean top = !in(ux, uy) || !isSolid(uy * gw + ux);
+                    if (c == TERRAIN || mat[i] != M_SAND) w.put(x, y, terrainColor(i, top));
+                    else w.put(x, y, color(c == HELD, tone[i], top));
                 }
             }
         }
         for (Grain g : free) {
+            if (g.mat != M_SAND) { w.put(Math.round(g.x), Math.round(g.y), grainColor(g)); continue; }
             boolean rocky = (g.tone & ROCKY) != 0 || g.mode != FREE;
             w.put(Math.round(g.x), Math.round(g.y), color(rocky, g.tone, g.mode == FLY));
         }
@@ -583,7 +884,7 @@ final class Sand {
     // ============================================================ types
     static final class Grain {
         float x, y, vx, vy, tx, ty;
-        byte home, tone;
+        byte home, tone, mat;
         int mode = FREE, age, slot;
         boolean sink, gone;
         Ctl ctl;

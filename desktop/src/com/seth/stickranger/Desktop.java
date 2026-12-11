@@ -58,7 +58,7 @@ public final class Desktop {
             KEY_CLASS = "class", KEY_LIGHT = "light", KEY_SEEN = "seenIntro", KEY_MODE = "mode",
             KEY_SCREEN = "screen", KEY_LEVELS = "levels", KEY_DARK = "dark", KEY_CONTROL = "control",
             KEY_PDEV = "playerDevice", KEY_PSTICK = "playerStick", KEY_PLAYOUT = "playerLayout",
-            KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut",
+            KEY_EDGE = "edgeOn", KEY_STAYPUT = "stayPut", KEY_TERRAIN = "terrain", KEY_TOUGH = "terrainTough",
             KEY_MAX_ENEMIES = "maxEnemies", KEY_ACTIVE = "active", KEY_SPEED = "speed",
             KEY_WX = "winX", KEY_WY = "winY", KEY_WW = "winW", KEY_WH = "winH";
     static final int MODE_OVERLAY = 0, MODE_WINDOW = 1;
@@ -395,6 +395,7 @@ public final class Desktop {
         world.setControlled(mask);
         for (int e = 0; e < 4; e++) world.setEdge(e, prefs.get(KEY_EDGE + e, 1) != 0);
         world.stayPut = prefs.get(KEY_STAYPUT, 1) != 0;
+        world.setTerrain(Math.max(0, Math.min(2, prefs.get(KEY_TERRAIN, Terrain.SOME))), prefs.get(KEY_TOUGH, 0) != 0);
         int ri = Math.max(0, Math.min(RESPAWN_SECONDS.length - 1, prefs.get(KEY_RESPAWN, RESPAWN_DEFAULT)));
         world.respawnTicks = RESPAWN_SECONDS[ri] * 50;
         world.pvpMult = Math.max(5, Math.min(100, prefs.get(KEY_PVP, PVP_DEFAULT_PCT))) / 100f;

@@ -1472,6 +1472,7 @@ final class Bend {
         }
         bolts.add(bolt);
         w.sand.blast(tx, ty, 2.5f, 2f);
+        w.sand.heat(tx, ty, 3);                         // lightning sets things alight
         if (wall != null) wall.hp -= 8;
         else hitAt(s.team, tx, ty, 6, DMG_BOLT, (tx - hx) / Math.max(1, len) * 2.5f, (ty - hy) / Math.max(1, len) * 2.5f);
         for (int k = 0; k < 8; k++) {
@@ -1788,6 +1789,7 @@ final class Bend {
                 si.home = nearestEdge(si.x, si.y);
                 si.max = si.life = 220 + rnd.nextInt(120);
                 stuckIce.add(si);
+                w.sand.freeze(si.x, si.y, 2.5f);
                 iceBolts.remove(i);
                 continue;
             }
@@ -2265,6 +2267,7 @@ final class Bend {
                 : new float[][]{{lean, 0, b.maxH, 1.5f}, {lean + (rnd.nextBoolean() ? 0.45f : -0.45f), 0.8f, b.maxH * 0.35f, 0.9f}};
         b.shards = shardsFrom(spec, upX, upY, tx, ty, 0.05f);
         barriers.add(b);
+        if (ice) w.sand.freeze(b.bx + upX * 4, b.by + upY * 4, 4);
     }
 
     /** A column of water bursting up round the target and freezing solid: it holds everything inside. */
@@ -2292,6 +2295,7 @@ final class Bend {
         float[][] spec = {{0, -4.8f, 14, 2.4f}, {0, -2.4f, 15.5f, 2.6f}, {0, 0, 15, 2.6f}, {0, 2.4f, 15.5f, 2.6f}, {0, 4.8f, 13.5f, 2.4f}};
         b.shards = shardsFrom(spec, upX, upY, tx, ty, 0.03f);
         barriers.add(b);
+        w.sand.freeze(b.bx - World.D[b.edge][0] * 8, b.by - World.D[b.edge][1] * 8, 9);   // and the water and plants round it freeze
         for (int k = 0; k < 6; k++) {                    // the last of the water spraying off as it sets
             Glint g = new Glint();
             g.x = b.bx + upX * (4 + rnd.nextFloat() * 10) + tx * (rnd.nextFloat() - 0.5f) * 12;
@@ -2359,6 +2363,7 @@ final class Bend {
             for (Slime sl : w.slimes) if (Math.hypot(sl.cx() - tx, sl.cy() - ty) < 6) { sl.hit(2, 0, 0); break; }
             for (World.Bat bt : w.bats) if (bt.hp > 0 && Math.hypot(bt.x - tx, bt.y - ty) < 6) { bt.damage(2); break; }
             w.sand.blast(tx, ty, 1.5f, 1.5f);
+            w.sand.heat(tx, ty, 2);
         }
         for (int k = 0; k < 6; k++) {
             World.Particle p = new World.Particle();
